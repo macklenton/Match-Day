@@ -4,7 +4,7 @@ import {
   MapPin,
   Ticket,
   ArrowUpRight,
-  Armchair,
+  
   MoveUp,
 } from "lucide-react";
 
@@ -229,10 +229,7 @@ function StadiumExperience() {
               <ArrowUpRight size={19} />
             </Link>
 
-            <div className="mt-5 flex items-center justify-center gap-2 text-xs text-gray-500">
-              <Armchair size={15} />
-              Find your seat. Feel the atmosphere.
-            </div>
+            
           </div>
 
         </div>
