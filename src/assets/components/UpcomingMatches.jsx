@@ -1,0 +1,131 @@
+import { Link } from "react-router-dom";
+import { upcomingFixtures } from "../../data/matchesData";
+
+function getTodayDate() {
+  const today = new Date();
+
+  const year = today.getFullYear();
+  const month = String(today.getMonth() + 1).padStart(2, "0");
+  const day = String(today.getDate()).padStart(2, "0");
+
+  return `${year}-${month}-${day}`;
+}
+
+function UpcomingMatches() {
+  const today = getTodayDate();
+
+  // Find the earliest gameweek that still has scheduled fixtures
+  // Only consider fixtures scheduled after today
+  const futureFixtures = upcomingFixtures.filter((match) => match.date > today);
+
+  // Find the earliest upcoming gameweek
+  const currentGameweek = futureFixtures.reduce((earliest, match) => {
+    if (earliest === null || match.matchday < earliest) {
+      return match.matchday;
+    }
+
+    return earliest;
+  }, null);
+
+  // Display only fixtures belonging to that gameweek
+  const gameweekMatches = futureFixtures.filter(
+    (match) => match.matchday === currentGameweek,
+  );
+
+  function formatMatchDate(date) {
+    return new Date(`${date}T12:00:00`).toLocaleDateString("en-KE", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+    });
+  }
+
+  return (
+    <section className="bg-[#090B10] px-4 py-12 text-white md:px-10 lg:px-16">
+      <div className="mx-auto max-w-7xl">
+        {/* Heading */}
+        <div className="mb-8">
+          <p className="mb-2 text-sm font-semibold uppercase tracking-widest text-[#C6F36B]">
+            Don't miss the action
+          </p>
+
+          <h2 className="text-2xl font-bold md:text-3xl">Upcoming Matches</h2>
+
+          <p className="mt-2 text-sm text-gray-400">
+            {currentGameweek
+              ? `Matchday ${currentGameweek} fixtures`
+              : "No upcoming gameweek fixtures"}
+          </p>
+        </div>
+
+        {/* Fixtures */}
+        {gameweekMatches.length > 0 ? (
+          <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {gameweekMatches.map((match) => (
+              <div
+                key={match.id}
+                className="rounded-2xl border border-[#303846] bg-[#181E29] p-5 transition hover:border-[#C6F36B]"
+              >
+                <div className="mb-5 flex items-center justify-between">
+                  <span className="rounded-full bg-[#C6F36B]/10 px-3 py-1 text-xs font-semibold text-[#C6F36B]">
+                    Matchday {match.matchday}
+                  </span>
+
+                  <span className="text-sm text-gray-400">
+                    {formatMatchDate(match.date)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-center">
+                  <h3 className="text-sm font-bold md:text-base">
+                    {match.homeTeam}
+                  </h3>
+
+                  <span className="text-xs font-bold text-gray-500">VS</span>
+
+                  <h3 className="text-sm font-bold md:text-base">
+                    {match.awayTeam}
+                  </h3>
+                </div>
+
+                <div className="mt-5 flex items-center justify-between border-t border-[#303846] pt-4">
+                  <span className="text-sm text-gray-400">
+                    {match.time || "Time TBC"}
+                  </span>
+
+                  <Link
+                    to="/seat-selection"
+                    state={{ match }}
+                    className="rounded-lg bg-[#C6F36B] px-4 py-2 text-sm font-bold text-black hover:bg-[#b5e653]"
+                  >
+                    Book Ticket
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="rounded-xl border border-[#303846] bg-[#181E29] px-5 py-12 text-center">
+            <h3 className="text-lg font-bold">No upcoming matches</h3>
+
+            <p className="mt-2 text-sm text-gray-400">
+              Check Explore Matches for other gameweeks.
+            </p>
+          </div>
+        )}
+
+        {/* Explore all fixtures */}
+        <div className="mt-8 text-center">
+          <Link
+            to="/explore-matches"
+            className="inline-block rounded-lg border border-[#C6F36B] px-6 py-3 font-semibold text-[#C6F36B] transition hover:bg-[#C6F36B] hover:text-black"
+          >
+            Explore All Matches →
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default UpcomingMatches;

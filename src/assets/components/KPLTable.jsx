@@ -1,67 +1,9 @@
 
-import { useEffect, useState } from "react";
+import { standings } from "../../data/standingsData";
 
 function KPLTable() {
-  const [teams, setTeams] = useState([]);
-  const [updatedAt, setUpdatedAt] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    const fetchStandings = async () => {
-      try {
-        setLoading(true);
-        setError("");
-
-        const apiKey = import.meta.env
-          .VITE_FOOTBALL_CHARTS_API_KEY;
-
-        const league = import.meta.env
-          .VITE_FOOTBALL_CHARTS_LEAGUE;
-
-        if (!apiKey || !league) {
-          throw new Error(
-            "Missing API key or league code in .env"
-          );
-        }
-
-        const response = await fetch(
-          `https://api.football-charts.com/api/v1/leagues/${league}/table/`,
-          {
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-            },
-          }
-        );
-
-        if (!response.ok) {
-          throw new Error(
-            `API request failed: ${response.status}`
-          );
-        }
-
-        const data = await response.json();
-
-        if (!Array.isArray(data.table)) {
-          throw new Error(
-            "Unexpected standings data received."
-          );
-        }
-
-        setTeams(data.table);
-        setUpdatedAt(
-          data.table[0]?.updated_at || ""
-        );
-      } catch (err) {
-        console.error("KPL standings error:", err);
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchStandings();
-  }, []);
+  // Display only the top five teams
+  const topFive = standings.slice(0, 5);
 
   return (
     <section className="bg-[#090B10] text-white px-5 md:px-10 py-16">
@@ -85,103 +27,131 @@ function KPLTable() {
           </div>
 
           <span className="text-sm text-gray-400">
-            {updatedAt
-              ? `Updated: ${new Date(updatedAt).toLocaleString()}`
-              : "League table"}
+            2026 Season
           </span>
         </div>
 
-        {/* Loading */}
-        {loading && (
-          <div className="text-center py-16 text-gray-400">
-            Loading league standings...
-          </div>
-        )}
-
-        {/* Error */}
-        {!loading && error && (
-          <div className="bg-[#181E29] border border-red-500/30 rounded-xl p-6 text-center">
-            <p className="text-red-400 font-semibold">
-              Unable to load league standings.
-            </p>
-            <p className="text-gray-400 text-sm mt-2">
-              {error}
-            </p>
-          </div>
-        )}
-
         {/* Table */}
-        {!loading && !error && teams.length > 0 && (
-          <div className="overflow-x-auto rounded-xl border border-white/10">
-            <table className="w-full min-w-[650px] text-left">
-              <thead className="bg-[#181E29] text-gray-400 text-sm uppercase">
-                <tr>
-                  <th className="p-4">Pos</th>
-                  <th className="p-4">Club</th>
-                  <th className="p-4 text-center">P</th>
-                  <th className="p-4 text-center">W</th>
-                  <th className="p-4 text-center">D</th>
-                  <th className="p-4 text-center">L</th>
-                  <th className="p-4 text-center">GD</th>
-                  <th className="p-4 text-center">Pts</th>
+        <div className="overflow-x-auto rounded-xl border border-white/10">
+          <table className="w-full min-w-[850px] text-left">
+
+            <thead className="bg-[#181E29] text-gray-400 text-sm uppercase">
+              <tr>
+                <th className="p-4">Pos</th>
+                <th className="p-4">Club</th>
+                <th className="p-4 text-center">MP</th>
+                <th className="p-4 text-center">W</th>
+                <th className="p-4 text-center">D</th>
+                <th className="p-4 text-center">L</th>
+                <th className="p-4 text-center">GD</th>
+                <th className="p-4 text-center">Pts</th>
+                <th className="p-4 text-center">Last 5</th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {topFive.map((team) => (
+                <tr
+                  key={team.position}
+                  className="border-t border-white/10 hover:bg-[#181E29] transition"
+                >
+                  {/* Position */}
+                  <td className="p-4 font-bold text-[#C6F36B]">
+                    {team.position}
+                  </td>
+
+                  {/* Club */}
+                  <td className="p-4 font-semibold whitespace-nowrap">
+                    {team.team}
+                  </td>
+
+                  {/* Matches played */}
+                  <td className="p-4 text-center text-gray-300">
+                    {team.played}
+                  </td>
+
+                  {/* Wins */}
+                  <td className="p-4 text-center text-gray-300">
+                    {team.won}
+                  </td>
+
+                  {/* Draws */}
+                  <td className="p-4 text-center text-gray-300">
+                    {team.drawn}
+                  </td>
+
+                  {/* Losses */}
+                  <td className="p-4 text-center text-gray-300">
+                    {team.lost}
+                  </td>
+
+                  {/* Goal difference */}
+                  <td className="p-4 text-center text-gray-300">
+                    {team.goalDifference > 0
+                      ? `+${team.goalDifference}`
+                      : team.goalDifference}
+                  </td>
+
+                  {/* Points */}
+                  <td className="p-4 text-center font-extrabold text-[#C6F36B]">
+                    {team.points}
+                  </td>
+
+                  {/* Last five matches */}
+                  <td className="p-4">
+                    <div className="flex justify-center gap-1">
+                      {team.lastFive.map((result, index) => (
+                        <span
+                          key={index}
+                          className={`w-6 h-6 flex items-center justify-center rounded text-xs font-bold
+                            ${
+                              result === "W"
+                                ? "bg-green-500/20 text-green-400"
+                                : result === "D"
+                                ? "bg-yellow-500/20 text-yellow-400"
+                                : "bg-red-500/20 text-red-400"
+                            }`}
+                        >
+                          {result}
+                        </span>
+                      ))}
+                    </div>
+                  </td>
                 </tr>
-              </thead>
+              ))}
+            </tbody>
 
-              <tbody>
-                {teams.map((team) => (
-                  <tr
-                    key={team.team}
-                    className="border-t border-white/10 hover:bg-[#181E29] transition"
-                  >
-                    <td className="p-4 font-bold text-[#C6F36B]">
-                      {team.position}
-                    </td>
+          </table>
+        </div>
 
-                    <td className="p-4 font-semibold whitespace-nowrap">
-                      {team.team}
-                    </td>
+        {/* Form legend */}
+        <div className="flex flex-wrap gap-5 mt-5 text-xs text-gray-400">
+          <span className="flex items-center gap-2">
+            <span className="w-4 h-4 rounded bg-green-500/20 text-green-400 flex items-center justify-center font-bold">
+              W
+            </span>
+            Win
+          </span>
 
-                    <td className="p-4 text-center text-gray-300">
-                      {team.played}
-                    </td>
+          <span className="flex items-center gap-2">
+            <span className="w-4 h-4 rounded bg-yellow-500/20 text-yellow-400 flex items-center justify-center font-bold">
+              D
+            </span>
+            Draw
+          </span>
 
-                    <td className="p-4 text-center text-gray-300">
-                      {team.won}
-                    </td>
+          <span className="flex items-center gap-2">
+            <span className="w-4 h-4 rounded bg-red-500/20 text-red-400 flex items-center justify-center font-bold">
+              L
+            </span>
+            Loss
+          </span>
+        </div>
 
-                    <td className="p-4 text-center text-gray-300">
-                      {team.drawn}
-                    </td>
-
-                    <td className="p-4 text-center text-gray-300">
-                      {team.lost}
-                    </td>
-
-                    <td className="p-4 text-center text-gray-300">
-                      {team.goals_for - team.goals_against > 0
-                        ? `+${team.goals_for - team.goals_against}`
-                        : team.goals_for - team.goals_against}
-                    </td>
-
-                    <td className="p-4 text-center font-extrabold text-[#C6F36B]">
-                      {team.points}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {!loading && !error && teams.length === 0 && (
-          <p className="text-gray-400 text-center py-10">
-            No standings are currently available.
-          </p>
-        )}
-
-        <p className="text-gray-500 text-xs mt-4">
-          Data by Football Charts. Standings depend on provider coverage.
+        <p className="text-gray-500 text-xs mt-5">
+          Standings updated manually. Data displayed is a demonstration snapshot.
         </p>
+
       </div>
     </section>
   );
