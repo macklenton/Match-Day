@@ -5,7 +5,7 @@ import kenyaPolice from "../images/teams/kenya-police-fc.png";
 import apsBomet from "../images/teams/MIN_ESC_A.P.S. BOMET F.C.png";
 import maraSugar from "../images/teams/Mara Sugar FC.webp";
 import shabana from "../images/teams/Shabana FC.webp";
-import kakamega from "../images/teams/kakamega-homeboyz.png";
+import kakamega from "../images/teams/Kakamega-homeboys-fc.png";
 import muranga from "../images/teams/muranga-seal.png";
 import tusker from "../images/teams/tusker.png";
 import bandari from "../images/teams/bandari.png";

@@ -9,9 +9,8 @@ import NavBar from "./assets/components/NavBar";
 import StadiumExperience from "./assets/components/StadiumExperience";
 import TodayMatches from "./assets/components/TodayMatches";
 import UpcomingMatches from "./assets/components/UpcomingMatches";
-
-// Import Explore page
 import ExploreMatches from "./pages/ExploreMatches";
+import Stadiums from "./pages/Stadiums";
 
 function Home() {
   return (
@@ -22,6 +21,7 @@ function Home() {
       <UpcomingMatches />
       <HowItWorks />
       <StadiumExperience />
+      
     </>
   );
 }
@@ -39,6 +39,7 @@ function App() {
           path="/explore-matches"
           element={<ExploreMatches />}
         />
+        <Route path="/stadiums" element={<Stadiums />} />
       </Routes>
 
       {/* Shared footer */}
