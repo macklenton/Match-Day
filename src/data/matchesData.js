@@ -32,7 +32,7 @@ const completedMatches = [
   ["Matchday 10", "2026-11-30", "Mathare United", 1, "Gor Mahia FC", 3],
 ].map((match, index) => ({
   id: `finished-${index + 1}`,
-  matchday: match[0],
+  matchday: Number(match[0].replace("Matchday ", "")),
   date: match[1],
   homeTeam: match[2],
   homeScore: match[3],
@@ -43,6 +43,7 @@ const completedMatches = [
 }));
 
 const scheduledMatches = [
+  
   // Fixtures listed as TODAY — 2 December 2026
   ["Matchday 8", "2026-12-02", "16:00", "Nairobi United", "Tusker"],
   ["Matchday 10", "2026-12-02", "14:00", "Migori Youth", "3K"],
@@ -190,7 +191,7 @@ const scheduledMatches = [
   ["Matchday 23", "2027-02-16", "TBD", "Mombasa United", "Bandari"],
 ].map((match, index) => ({
   id: `scheduled-${index + 1}`,
-  matchday: match[0],
+  matchday: Number(match[0].replace("Matchday ", "")),
   date: match[1],
   time: match[2],
   homeTeam: match[3],
@@ -198,9 +199,14 @@ const scheduledMatches = [
   homeScore: null,
   awayScore: null,
   status: "scheduled",
-}));
 
-// One shared array for Upcoming Matches and Explore Matches.
+
+  countsForGameweekProgress: !(
+  match[1] === "2026-12-02" &&
+  (match[0] === "Matchday 8" || match[0] === "Matchday 10")
+),
+}));
+// One shared array for the entire MATCHDAY application
 export const matches = [
   ...completedMatches,
   ...scheduledMatches,
@@ -208,10 +214,38 @@ export const matches = [
   return new Date(a.date) - new Date(b.date);
 });
 
+// Completed fixtures
 export const completedFixtures = matches.filter(
   (match) => match.status === "finished"
 );
 
+// Upcoming fixtures
 export const upcomingFixtures = matches.filter(
   (match) => match.status === "scheduled"
 );
+
+// Get all available gameweeks in numerical order
+export const gameweeks = [
+  ...new Set(matches.map((match) => match.matchday)),
+].sort((a, b) => a - b);
+
+// Automatically identify the current gameweek
+export const getCurrentGameweek = () => {
+  const currentGameweek = gameweeks.find((gameweek) => {
+    const gameweekMatches = matches.filter(
+      (match) =>
+        match.matchday === gameweek &&
+        match.countsForGameweekProgress !== false
+    );
+
+    return (
+      gameweekMatches.length > 0 &&
+      gameweekMatches.some(
+        (match) => match.status !== "finished"
+      )
+    );
+  });
+
+  // If every available gameweek is finished, return the last one
+  return currentGameweek ?? gameweeks[gameweeks.length - 1];
+};

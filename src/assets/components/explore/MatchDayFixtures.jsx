@@ -1,61 +1,59 @@
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, CalendarDays, Clock } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  CalendarDays,
+  Clock,
+} from "lucide-react";
 
-import { matches } from "../../../data/matchesData";
+import TeamLogo from "../TeamLogo";
+
+import {
+  matches,
+  gameweeks,
+  getCurrentGameweek,
+} from "../../../data/matchesData";
 
 function MatchdayFixtures() {
   // Get today's date in YYYY-MM-DD format
   const today = new Date();
+
   const todayString = [
     today.getFullYear(),
     String(today.getMonth() + 1).padStart(2, "0"),
     String(today.getDate()).padStart(2, "0"),
   ].join("-");
 
-  // Get all available gameweeks from matchesData.js
-  const gameweeks = useMemo(() => {
-    return [...new Set(matches.map((match) => match.matchday))]
-      .sort((a, b) => a - b);
+  // Automatically select the current gameweek
+  const [selectedGameweek, setSelectedGameweek] = useState(
+    () => getCurrentGameweek()
+  );
+
+  // Update the selected gameweek when the data changes
+  useEffect(() => {
+    setSelectedGameweek(getCurrentGameweek());
   }, []);
 
-  // Find the next gameweek with a future scheduled fixture
-  const nextGameweek = gameweeks.find((gameweek) =>
-    matches.some(
-      (match) =>
-        match.matchday === gameweek &&
-        match.status === "scheduled" &&
-        match.date > todayString
-    )
-  );
-
-  // Start with the next upcoming gameweek
-  const [selectedGameweek, setSelectedGameweek] = useState(
-    nextGameweek ?? gameweeks[0]
-  );
-
-  // Get fixtures belonging to the selected gameweek
+  // Get fixtures for the selected gameweek
   const gameweekMatches = useMemo(() => {
     return matches
       .filter((match) => match.matchday === selectedGameweek)
-      .sort((a, b) => {
-        return (
-          new Date(`${a.date}T00:00:00`) -
-          new Date(`${b.date}T00:00:00`)
-        );
-      });
+      .sort((a, b) => new Date(a.date) - new Date(b.date));
   }, [selectedGameweek]);
 
-  // Navigate between gameweeks
+  // Find selected gameweek position
   const currentIndex = gameweeks.indexOf(selectedGameweek);
 
+  // Previous gameweek
   const goToPrevious = () => {
     if (currentIndex > 0) {
       setSelectedGameweek(gameweeks[currentIndex - 1]);
     }
   };
 
+  // Next gameweek
   const goToNext = () => {
     if (currentIndex < gameweeks.length - 1) {
       setSelectedGameweek(gameweeks[currentIndex + 1]);
@@ -71,7 +69,7 @@ function MatchdayFixtures() {
     });
   };
 
-  // Check gameweek results
+  // Count completed and upcoming matches
   const finishedCount = gameweekMatches.filter(
     (match) => match.status === "finished"
   ).length;
@@ -108,21 +106,20 @@ function MatchdayFixtures() {
           </h2>
 
           <p className="mt-3 max-w-xl text-sm leading-6 text-gray-400">
-            Follow every gameweek, check completed results and discover
-            upcoming Kenyan football matches.
+            Follow every gameweek, check completed results and discover upcoming
+            Kenyan football matches.
           </p>
         </div>
 
         {/* Gameweek navigation */}
         <div className="mb-8 flex flex-col justify-between gap-5 rounded-xl border border-white/10 bg-[#11151D] p-5 sm:flex-row sm:items-center">
-
           <div>
             <p className="text-xs font-semibold uppercase tracking-widest text-gray-500">
               Browse gameweeks
             </p>
 
             <h3 className="mt-1 text-2xl font-black">
-               {selectedGameweek}
+              Gameweek {selectedGameweek}
               <span className="ml-2 text-sm font-medium text-gray-500">
                 of 34
               </span>
@@ -130,11 +127,10 @@ function MatchdayFixtures() {
           </div>
 
           <div className="flex items-center gap-3">
-
             <button
               type="button"
               onClick={goToPrevious}
-              disabled={currentIndex === 0}
+              disabled={currentIndex <= 0}
               aria-label="Previous gameweek"
               className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-white transition hover:border-[#C6F36B] hover:bg-[#C6F36B] hover:text-black disabled:cursor-not-allowed disabled:opacity-30"
             >
@@ -154,7 +150,6 @@ function MatchdayFixtures() {
             >
               <ChevronRight size={22} />
             </button>
-
           </div>
         </div>
 
@@ -176,6 +171,7 @@ function MatchdayFixtures() {
           {Object.entries(matchesByDate).map(([date, dateMatches]) => (
             <div key={date}>
 
+              {/* Date heading */}
               <div className="mb-4 flex items-center gap-3">
                 <CalendarDays size={18} className="text-[#C6F36B]" />
 
@@ -186,8 +182,8 @@ function MatchdayFixtures() {
                 <div className="h-px flex-1 bg-white/10"></div>
               </div>
 
+              {/* Match cards */}
               <div className="grid gap-4 md:grid-cols-2">
-
                 {dateMatches.map((match) => {
                   const isFinished = match.status === "finished";
 
@@ -199,7 +195,6 @@ function MatchdayFixtures() {
 
                       {/* Match status and time */}
                       <div className="mb-6 flex items-center justify-between">
-
                         <span
                           className={`rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-wider ${
                             isFinished
@@ -211,26 +206,21 @@ function MatchdayFixtures() {
                         </span>
 
                         <span className="flex items-center gap-2 text-xs font-semibold text-gray-400">
-                          {isFinished ? (
-                            <Clock size={14} />
-                          ) : (
-                            <Clock size={14} />
-                          )}
+                          <Clock size={14} />
                           {isFinished ? "FT" : match.time || "Time TBA"}
                         </span>
-
                       </div>
 
-                      {/* Teams and scores */}
-                      <div className="flex items-center justify-between gap-3">
+                      {/* Teams, logos and scores */}
+                      <div className="flex items-center justify-between gap-2">
 
-                        <div className="flex flex-1 flex-col items-center text-center">
-                          <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full border border-white/10 bg-[#1C2430] text-sm font-black text-[#C6F36B]">
-                            {match.homeTeam
-                              .split(" ")
-                              .map((word) => word[0])
-                              .join("")
-                              .slice(0, 3)}
+                        {/* Home team */}
+                        <div className="flex min-w-0 flex-1 flex-col items-center text-center">
+                          <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-[#1C2430] p-2">
+                            <TeamLogo
+                              teamName={match.homeTeam}
+                              size={48}
+                            />
                           </div>
 
                           <h5 className="text-sm font-bold leading-5">
@@ -238,6 +228,7 @@ function MatchdayFixtures() {
                           </h5>
                         </div>
 
+                        {/* Match score */}
                         <div className="flex min-w-20 flex-col items-center">
                           {isFinished ? (
                             <span className="text-2xl font-black tabular-nums">
@@ -254,13 +245,13 @@ function MatchdayFixtures() {
                           </span>
                         </div>
 
-                        <div className="flex flex-1 flex-col items-center text-center">
-                          <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-full border border-white/10 bg-[#1C2430] text-sm font-black text-[#C6F36B]">
-                            {match.awayTeam
-                              .split(" ")
-                              .map((word) => word[0])
-                              .join("")
-                              .slice(0, 3)}
+                        {/* Away team */}
+                        <div className="flex min-w-0 flex-1 flex-col items-center text-center">
+                          <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-white/10 bg-[#1C2430] p-2">
+                            <TeamLogo
+                              teamName={match.awayTeam}
+                              size={48}
+                            />
                           </div>
 
                           <h5 className="text-sm font-bold leading-5">
@@ -272,7 +263,6 @@ function MatchdayFixtures() {
 
                       {/* Match footer */}
                       <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4">
-
                         <span className="text-[11px] text-gray-500">
                           Matchday {match.matchday}
                         </span>
@@ -286,13 +276,10 @@ function MatchdayFixtures() {
                             Get Tickets
                           </Link>
                         )}
-
                       </div>
-
                     </div>
                   );
                 })}
-
               </div>
             </div>
           ))}
@@ -301,7 +288,10 @@ function MatchdayFixtures() {
         {/* Empty state */}
         {gameweekMatches.length === 0 && (
           <div className="rounded-xl border border-white/10 bg-[#11151D] px-5 py-16 text-center">
-            <CalendarDays className="mx-auto mb-4 text-gray-500" size={35} />
+            <CalendarDays
+              className="mx-auto mb-4 text-gray-500"
+              size={35}
+            />
 
             <h3 className="text-lg font-bold">
               No fixtures available

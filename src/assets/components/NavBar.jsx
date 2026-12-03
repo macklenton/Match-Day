@@ -18,6 +18,7 @@ function Navbar() {
     { name: "Explore Matches", path: "/explore-matches" },
     { name: "Stadiums", path: "/stadiums" },
     { name: "About Us", path: "/about" },
+    {name: "Contact", path: "/contact"}
   ];
 
   const closeMobileMenu = () => {

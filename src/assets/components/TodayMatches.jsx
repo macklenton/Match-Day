@@ -1,7 +1,8 @@
+
 import { Link } from "react-router-dom";
 import { matches } from "../../data/matchesData";
+import TeamLogo from "./TeamLogo";
 
-// Returns today's date in YYYY-MM-DD format using the user's local date
 function getTodayDate() {
   const today = new Date();
 
@@ -15,6 +16,7 @@ function getTodayDate() {
 function TodayMatches() {
   const today = getTodayDate();
 
+  // Get today's scheduled fixtures
   const todayMatches = matches.filter(
     (match) =>
       match.status === "scheduled" &&
@@ -26,12 +28,25 @@ function TodayMatches() {
     return null;
   }
 
+  // Format today's date
+  const formattedToday = new Date(
+    `${today}T12:00:00`
+  ).toLocaleDateString("en-KE", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+  });
+
   return (
     <section className="bg-[#090B10] px-4 py-12 text-white md:px-10 lg:px-16">
       <div className="mx-auto max-w-7xl">
 
-        <div className="mb-6 flex items-center gap-3">
-          <span className="h-3 w-3 animate-pulse rounded-full bg-red-500"></span>
+        {/* Section heading */}
+        <div className="mb-8 flex items-center gap-3">
+          <span className="relative flex h-3 w-3">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75"></span>
+            <span className="relative inline-flex h-3 w-3 rounded-full bg-red-500"></span>
+          </span>
 
           <div>
             <p className="text-sm font-semibold uppercase tracking-widest text-[#C6F36B]">
@@ -41,39 +56,88 @@ function TodayMatches() {
             <h2 className="text-2xl font-bold md:text-3xl">
               Today's Matches
             </h2>
+
+            <p className="mt-1 text-sm text-gray-400">
+              {formattedToday} · {todayMatches.length}{" "}
+              {todayMatches.length === 1 ? "fixture" : "fixtures"}
+            </p>
           </div>
         </div>
 
+        {/* Today's fixtures */}
         <div className="grid gap-5 md:grid-cols-2">
+
           {todayMatches.map((match) => (
             <div
               key={match.id}
-              className="rounded-2xl border border-[#303846] bg-[#181E29] p-5 md:p-6"
+              className="rounded-2xl border border-[#303846] bg-[#181E29] p-5 transition duration-300 hover:-translate-y-1 hover:border-[#C6F36B]/60 hover:shadow-lg hover:shadow-black/20 md:p-6"
             >
+
+              {/* Matchday and time */}
               <div className="mb-6 flex items-center justify-between">
                 <span className="rounded-full bg-[#C6F36B]/10 px-3 py-1 text-xs font-semibold text-[#C6F36B]">
                   Matchday {match.matchday}
                 </span>
 
-                <span className="text-sm text-gray-400">
+                <span className="flex items-center gap-2 text-sm font-semibold text-gray-400">
+                  <span className="h-2 w-2 rounded-full bg-orange-400"></span>
                   {match.time || "Time TBC"}
                 </span>
               </div>
 
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-center">
-                <h3 className="text-sm font-bold md:text-lg">
-                  {match.homeTeam}
-                </h3>
+              {/* Teams and logos */}
+              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
 
-                <span className="text-sm font-bold text-gray-500">
-                  VS
-                </span>
+                {/* Home team */}
+                <div className="flex min-w-0 flex-col items-center text-center">
+                  <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-[#303846] bg-[#202938] p-2 transition hover:border-[#C6F36B]">
+                    <TeamLogo
+                      teamName={match.homeTeam}
+                      size={48}
+                    />
+                  </div>
 
-                <h3 className="text-sm font-bold md:text-lg">
-                  {match.awayTeam}
-                </h3>
+                  <h3 className="text-sm font-bold leading-5 md:text-lg">
+                    {match.homeTeam}
+                  </h3>
+
+                  <span className="mt-1 text-[10px] font-medium uppercase tracking-widest text-gray-500">
+                    Home
+                  </span>
+                </div>
+
+                {/* VS */}
+                <div className="flex flex-col items-center">
+                  <span className="text-sm font-black text-[#C6F36B]">
+                    VS
+                  </span>
+
+                  <span className="mt-1 text-[9px] uppercase tracking-widest text-gray-500">
+                    Matchday
+                  </span>
+                </div>
+
+                {/* Away team */}
+                <div className="flex min-w-0 flex-col items-center text-center">
+                  <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-[#303846] bg-[#202938] p-2 transition hover:border-[#C6F36B]">
+                    <TeamLogo
+                      teamName={match.awayTeam}
+                      size={48}
+                    />
+                  </div>
+
+                  <h3 className="text-sm font-bold leading-5 md:text-lg">
+                    {match.awayTeam}
+                  </h3>
+
+                  <span className="mt-1 text-[10px] font-medium uppercase tracking-widest text-gray-500">
+                    Away
+                  </span>
+                </div>
+
               </div>
 
+              {/* Booking button */}
               <div className="mt-6 border-t border-[#303846] pt-5">
                 <Link
                   to="/seat-selection"
@@ -83,8 +147,10 @@ function TodayMatches() {
                   Book Ticket
                 </Link>
               </div>
+
             </div>
           ))}
+
         </div>
       </div>
     </section>
