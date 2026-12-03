@@ -1,5 +1,4 @@
 
-import { useState } from "react";
 import { MapPin, Check, ArrowRight } from "lucide-react";
 
 import nyayoOutside from "../../../images/stadiums/nyayo-exterior.png";
@@ -16,7 +15,8 @@ const stadiums = [
     id: "nyayo",
     name: "Nyayo National Stadium",
     location: "Nairobi, Kenya",
-    description:"A historic sporting venue in the heart of Nairobi, known for hosting major football matches.",
+    description:
+      "A historic sporting venue in the heart of Nairobi, known for hosting major football matches.",
     outsideImage: nyayoOutside,
     insideImage: nyayoInside,
     capacity: "About 30,000",
@@ -25,7 +25,8 @@ const stadiums = [
     id: "kasarani",
     name: "Moi International Sports Centre",
     location: "Kasarani, Nairobi",
-    description:"A major multi-purpose sporting complex and one of Kenya's best-known football venues.",
+    description:
+      "A major multi-purpose sporting complex and one of Kenya's best-known football venues.",
     outsideImage: kasaraniOutside,
     insideImage: kasaraniInside,
     capacity: "About 60,000",
@@ -34,27 +35,17 @@ const stadiums = [
     id: "talanta",
     name: "Talanta Sports City",
     location: "Jamhuri, Nairobi",
-    description:"A modern sports venue designed to provide an exciting experience for Kenyan sports fans.",
+    description:
+      "A modern sports venue designed to provide an exciting experience for Kenyan sports fans.",
     outsideImage: talantaOutside,
     insideImage: talantaInside,
     capacity: "Above 60,000",
   },
 ];
 
-function StadiumShowcase({ onSelectStadium }) {
-  const [selectedStadium, setSelectedStadium] = useState(null);
-
-  const handleSelect = (stadium) => {
-    setSelectedStadium(stadium.id);
-
-    if (onSelectStadium) {
-      onSelectStadium(stadium);
-    }
-  };
-
+function StadiumShowcase({ selectedStadium, onSelectStadium }) {
   return (
     <section className="bg-[#090B10] px-5 py-20 text-white sm:px-8 lg:px-16">
-
       {/* Section heading */}
       <div className="mx-auto mb-12 max-w-3xl text-center">
         <p className="mb-3 text-sm font-bold uppercase tracking-[0.25em] text-[#C6F36B]">
@@ -74,9 +65,8 @@ function StadiumShowcase({ onSelectStadium }) {
 
       {/* Stadium cards */}
       <div className="mx-auto grid max-w-7xl grid-cols-1 gap-8 lg:grid-cols-3">
-
         {stadiums.map((stadium) => {
-          const isSelected = selectedStadium === stadium.id;
+          const isSelected = selectedStadium?.id === stadium.id;
 
           return (
             <article
@@ -95,8 +85,6 @@ function StadiumShowcase({ onSelectStadium }) {
                     alt={`${stadium.name} exterior view`}
                     className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                   />
-
-                  
                 </div>
 
                 <div className="relative h-48 overflow-hidden sm:h-56">
@@ -105,14 +93,11 @@ function StadiumShowcase({ onSelectStadium }) {
                     alt={`${stadium.name} interior view`}
                     className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                   />
-
-                 
                 </div>
               </div>
 
               {/* Stadium information */}
               <div className="p-6">
-
                 <div className="mb-3 flex items-center justify-between gap-3">
                   <span className="flex items-center gap-2 text-xs text-gray-400">
                     <MapPin size={14} className="text-[#C6F36B]" />
@@ -149,7 +134,7 @@ function StadiumShowcase({ onSelectStadium }) {
 
                 {/* Select button */}
                 <button
-                  onClick={() => handleSelect(stadium)}
+                  onClick={() => onSelectStadium(stadium)}
                   className={`flex w-full items-center justify-center gap-2 rounded-lg px-5 py-3 text-sm font-bold transition ${
                     isSelected
                       ? "bg-[#C6F36B] text-[#090B10]"
@@ -168,12 +153,10 @@ function StadiumShowcase({ onSelectStadium }) {
                     </>
                   )}
                 </button>
-
               </div>
             </article>
           );
         })}
-
       </div>
     </section>
   );

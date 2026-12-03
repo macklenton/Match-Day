@@ -11,7 +11,7 @@ import TodayMatches from "./assets/components/TodayMatches";
 import UpcomingMatches from "./assets/components/UpcomingMatches";
 import ExploreMatches from "./pages/ExploreMatches";
 import Stadiums from "./pages/Stadiums";
-
+import SeatSelection from "./pages/SeatSelection";
 function Home() {
   return (
     <>
@@ -40,6 +40,7 @@ function App() {
           element={<ExploreMatches />}
         />
         <Route path="/stadiums" element={<Stadiums />} />
+        
       </Routes>
 
       {/* Shared footer */}
