@@ -1,4 +1,3 @@
-
 import { Routes, Route } from "react-router-dom";
 
 import Footer from "./assets/components/Footer";
@@ -11,7 +10,9 @@ import TodayMatches from "./assets/components/TodayMatches";
 import UpcomingMatches from "./assets/components/UpcomingMatches";
 import ExploreMatches from "./pages/ExploreMatches";
 import Stadiums from "./pages/Stadiums";
-import SeatSelection from "./pages/SeatSelection";
+
+import Register from "./pages/Register";
+import Login from "./pages/Login";
 function Home() {
   return (
     <>
@@ -21,7 +22,8 @@ function Home() {
       <UpcomingMatches />
       <HowItWorks />
       <StadiumExperience />
-      
+      <Login />
+      <Register />
     </>
   );
 }
@@ -35,12 +37,10 @@ function App() {
       {/* Website pages */}
       <Routes>
         <Route path="/" element={<Home />} />
-        <Route
-          path="/explore-matches"
-          element={<ExploreMatches />}
-        />
+        <Route path="/explore-matches" element={<ExploreMatches />} />
         <Route path="/stadiums" element={<Stadiums />} />
-        
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
       </Routes>
 
       {/* Shared footer */}
