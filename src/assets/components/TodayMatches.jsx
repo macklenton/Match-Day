@@ -1,6 +1,10 @@
 
 import { Link } from "react-router-dom";
+import { MapPin } from "lucide-react";
+
 import { matches } from "../../data/matchesData";
+import { stadiums } from "./stadiums/StadiumShowcase";
+
 import TeamLogo from "./TeamLogo";
 
 function getTodayDate() {
@@ -67,89 +71,123 @@ function TodayMatches() {
         {/* Today's fixtures */}
         <div className="grid gap-5 md:grid-cols-2">
 
-          {todayMatches.map((match) => (
-            <div
-              key={match.id}
-              className="rounded-2xl border border-[#303846] bg-[#181E29] p-5 transition duration-300 hover:-translate-y-1 hover:border-[#C6F36B]/60 hover:shadow-lg hover:shadow-black/20 md:p-6"
-            >
+          {todayMatches.map((match) => {
+            // Find the stadium assigned to this match
+            const stadium = stadiums.find(
+              (item) => item.id === match.stadiumId
+            );
 
-              {/* Matchday and time */}
-              <div className="mb-6 flex items-center justify-between">
-                <span className="rounded-full bg-[#C6F36B]/10 px-3 py-1 text-xs font-semibold text-[#C6F36B]">
-                  Matchday {match.matchday}
-                </span>
+            return (
+              <div
+                key={match.id}
+                className="rounded-2xl border border-[#303846] bg-[#181E29] p-5 transition duration-300 hover:-translate-y-1 hover:border-[#C6F36B]/60 hover:shadow-lg hover:shadow-black/20 md:p-6"
+              >
 
-                <span className="flex items-center gap-2 text-sm font-semibold text-gray-400">
-                  <span className="h-2 w-2 rounded-full bg-orange-400"></span>
-                  {match.time || "Time TBC"}
-                </span>
-              </div>
+                {/* Matchday and time */}
+                <div className="mb-6 flex items-center justify-between">
+                  <span className="rounded-full bg-[#C6F36B]/10 px-3 py-1 text-xs font-semibold text-[#C6F36B]">
+                    Matchday {match.matchday}
+                  </span>
 
-              {/* Teams and logos */}
-              <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+                  <span className="flex items-center gap-2 text-sm font-semibold text-gray-400">
+                    <span className="h-2 w-2 rounded-full bg-orange-400"></span>
+                    {match.time || "Time TBC"}
+                  </span>
+                </div>
 
-                {/* Home team */}
-                <div className="flex min-w-0 flex-col items-center text-center">
-                  <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-[#303846] bg-[#202938] p-2 transition hover:border-[#C6F36B]">
-                    <TeamLogo
-                      teamName={match.homeTeam}
-                      size={48}
-                    />
+                {/* Teams and logos */}
+                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2">
+
+                  {/* Home team */}
+                  <div className="flex min-w-0 flex-col items-center text-center">
+                    <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-[#303846] bg-[#202938] p-2 transition hover:border-[#C6F36B]">
+                      <TeamLogo
+                        teamName={match.homeTeam}
+                        size={48}
+                      />
+                    </div>
+
+                    <h3 className="text-sm font-bold leading-5 md:text-lg">
+                      {match.homeTeam}
+                    </h3>
+
+                    <span className="mt-1 text-[10px] font-medium uppercase tracking-widest text-gray-500">
+                      Home
+                    </span>
                   </div>
 
-                  <h3 className="text-sm font-bold leading-5 md:text-lg">
-                    {match.homeTeam}
-                  </h3>
+                  {/* VS */}
+                  <div className="flex flex-col items-center">
+                    <span className="text-sm font-black text-[#C6F36B]">
+                      VS
+                    </span>
 
-                  <span className="mt-1 text-[10px] font-medium uppercase tracking-widest text-gray-500">
-                    Home
-                  </span>
-                </div>
-
-                {/* VS */}
-                <div className="flex flex-col items-center">
-                  <span className="text-sm font-black text-[#C6F36B]">
-                    VS
-                  </span>
-
-                  <span className="mt-1 text-[9px] uppercase tracking-widest text-gray-500">
-                    Matchday
-                  </span>
-                </div>
-
-                {/* Away team */}
-                <div className="flex min-w-0 flex-col items-center text-center">
-                  <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-[#303846] bg-[#202938] p-2 transition hover:border-[#C6F36B]">
-                    <TeamLogo
-                      teamName={match.awayTeam}
-                      size={48}
-                    />
+                    <span className="mt-1 text-[9px] uppercase tracking-widest text-gray-500">
+                      Matchday
+                    </span>
                   </div>
 
-                  <h3 className="text-sm font-bold leading-5 md:text-lg">
-                    {match.awayTeam}
-                  </h3>
+                  {/* Away team */}
+                  <div className="flex min-w-0 flex-col items-center text-center">
+                    <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full border border-[#303846] bg-[#202938] p-2 transition hover:border-[#C6F36B]">
+                      <TeamLogo
+                        teamName={match.awayTeam}
+                        size={48}
+                      />
+                    </div>
 
-                  <span className="mt-1 text-[10px] font-medium uppercase tracking-widest text-gray-500">
-                    Away
+                    <h3 className="text-sm font-bold leading-5 md:text-lg">
+                      {match.awayTeam}
+                    </h3>
+
+                    <span className="mt-1 text-[10px] font-medium uppercase tracking-widest text-gray-500">
+                      Away
+                    </span>
+                  </div>
+
+                </div>
+
+                {/* Stadium information */}
+                <div className="mt-5 flex items-center gap-2 border-t border-[#303846] pt-4 text-xs text-gray-400">
+                  <MapPin
+                    size={15}
+                    className="shrink-0 text-[#C6F36B]"
+                  />
+
+                  <span>
+                    {stadium
+                      ? stadium.name
+                      : "Venue not confirmed"}
                   </span>
                 </div>
 
-              </div>
+                {/* Booking button */}
+                <div className="mt-4 border-t border-[#303846] pt-5">
+                  {stadium ? (
+                    <Link
+                      to="/stadiums"
+                      state={{
+                        match,
+                        stadiumId: match.stadiumId,
+                      }}
+                      className="block w-full rounded-lg bg-[#C6F36B] px-5 py-3 text-center font-bold text-black transition hover:bg-[#b5e653]"
+                    >
+                      Book Ticket
+                    </Link>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled
+                      className="block w-full cursor-not-allowed rounded-lg bg-white/10 px-5 py-3 text-center font-bold text-gray-500"
+                    >
+                      Venue TBC
+                    </button>
+                  )}
+                </div>
 
-              {/* Booking button */}
-              <div className="mt-6 border-t border-[#303846] pt-5">
-                <Link
-                  to="/seat-selection"
-                  state={{ match }}
-                  className="block w-full rounded-lg bg-[#C6F36B] px-5 py-3 text-center font-bold text-black transition hover:bg-[#b5e653]"
-                >
-                  Book Ticket
-                </Link>
               </div>
-
-            </div>
-          ))}
+            );
+          })}
 
         </div>
       </div>

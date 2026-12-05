@@ -1,4 +1,12 @@
 
+const stadiumIds = ["nyayo", "kasarani", "talanta"];
+
+// Demo stadium assignment.
+// This cycles through the three stadiums for demonstration only.
+const getDemoStadium = (index) => {
+  return stadiumIds[index % stadiumIds.length];
+};
+
 const completedMatches = [
   // MATCHDAY 8
   ["Matchday 8", "2026-11-20", "Bandari", 0, "Murang'a SEAL", 2],
@@ -38,13 +46,13 @@ const completedMatches = [
   homeScore: match[3],
   awayTeam: match[4],
   awayScore: match[5],
+  stadiumId: match[6] ?? getDemoStadium(index),
   status: "finished",
   time: null,
 }));
 
 const scheduledMatches = [
-  
-  // Fixtures listed as TODAY — 2 December 2026
+  // FIXTURES LISTED AS TODAY — 2 DECEMBER 2026
   ["Matchday 8", "2026-12-02", "16:00", "Nairobi United", "Tusker"],
   ["Matchday 10", "2026-12-02", "14:00", "Migori Youth", "3K"],
 
@@ -69,7 +77,7 @@ const scheduledMatches = [
   ["Matchday 12", "2026-12-13", "14:00", "AFC Leopards", "APS Bomet"],
   ["Matchday 12", "2026-12-13", "16:00", "Shabana", "Bandari"],
 
-  // MATCHDAY 15 — dates and fixtures preserved as supplied
+  // MATCHDAY 15
   ["Matchday 15", "2026-12-12", "TBD", "Bandari", "Kakamega Homeboyz"],
   ["Matchday 15", "2026-12-12", "TBD", "Murang'a SEAL", "Mombasa United"],
   ["Matchday 15", "2026-12-12", "TBD", "Posta Rangers", "Mara Sugar"],
@@ -196,16 +204,17 @@ const scheduledMatches = [
   time: match[2],
   homeTeam: match[3],
   awayTeam: match[4],
+  stadiumId: match[5] ?? getDemoStadium(index),
   homeScore: null,
   awayScore: null,
   status: "scheduled",
 
-
   countsForGameweekProgress: !(
-  match[1] === "2026-12-02" &&
-  (match[0] === "Matchday 8" || match[0] === "Matchday 10")
-),
+    match[1] === "2026-12-02" &&
+    (match[0] === "Matchday 8" || match[0] === "Matchday 10")
+  ),
 }));
+
 // One shared array for the entire MATCHDAY application
 export const matches = [
   ...completedMatches,
@@ -246,6 +255,5 @@ export const getCurrentGameweek = () => {
     );
   });
 
-  // If every available gameweek is finished, return the last one
   return currentGameweek ?? gameweeks[gameweeks.length - 1];
 };

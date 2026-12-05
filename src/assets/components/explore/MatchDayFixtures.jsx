@@ -6,6 +6,7 @@ import {
   ChevronRight,
   CalendarDays,
   Clock,
+  MapPin,
 } from "lucide-react";
 
 import TeamLogo from "../TeamLogo";
@@ -15,6 +16,8 @@ import {
   gameweeks,
   getCurrentGameweek,
 } from "../../../data/matchesData";
+
+import { stadiums } from "../stadiums/StadiumShowcase";
 
 function MatchdayFixtures() {
   // Get today's date in YYYY-MM-DD format
@@ -187,6 +190,11 @@ function MatchdayFixtures() {
                 {dateMatches.map((match) => {
                   const isFinished = match.status === "finished";
 
+                  // Find the stadium assigned to this fixture
+                  const stadium = stadiums.find(
+                    (item) => item.id === match.stadiumId
+                  );
+
                   return (
                     <div
                       key={match.id}
@@ -261,20 +269,43 @@ function MatchdayFixtures() {
 
                       </div>
 
+                      {/* Stadium information */}
+                      <div className="mt-5 flex items-center gap-2 border-t border-white/10 pt-4 text-xs text-gray-400">
+                        <MapPin size={14} className="shrink-0 text-[#C6F36B]" />
+                        <span>
+                          {stadium
+                            ? stadium.name
+                            : "Venue not confirmed"}
+                        </span>
+                      </div>
+
                       {/* Match footer */}
-                      <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4">
+                      <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-4">
                         <span className="text-[11px] text-gray-500">
                           Matchday {match.matchday}
                         </span>
 
                         {!isFinished && (
-                          <Link
-                            to="/seat-selection"
-                            state={{ match }}
-                            className="rounded-lg bg-[#C6F36B] px-4 py-2 text-xs font-bold text-black transition hover:bg-[#b5e653]"
-                          >
-                            Get Tickets
-                          </Link>
+                          stadium ? (
+                            <Link
+                              to="/stadiums"
+                              state={{
+                                match,
+                                stadiumId: match.stadiumId,
+                              }}
+                              className="rounded-lg bg-[#C6F36B] px-4 py-2 text-xs font-bold text-black transition hover:bg-[#b5e653]"
+                            >
+                              Get Tickets
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled
+                              className="cursor-not-allowed rounded-lg bg-white/10 px-4 py-2 text-xs font-bold text-gray-500"
+                            >
+                              Venue TBC
+                            </button>
+                          )
                         )}
                       </div>
                     </div>

@@ -10,7 +10,7 @@ import kasaraniInside from "../../../images/stadiums/kasarani-interior.png";
 import talantaOutside from "../../../images/stadiums/talanta-exterior.png";
 import talantaInside from "../../../images/stadiums/talanta-interior.png";
 
-const stadiums = [
+export const stadiums = [
   {
     id: "nyayo",
     name: "Nyayo National Stadium",
