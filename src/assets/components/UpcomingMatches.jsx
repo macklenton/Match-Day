@@ -1,41 +1,72 @@
 
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { MapPin, Clock } from "lucide-react";
-import { upcomingFixtures } from "../../data/matchesData";
+
+import { getMatches, getStadiums } from "../firebase/matchService";
 import TeamLogo from "./TeamLogo";
 
-// Stadium details matching the IDs in matchesData.js
-const stadiums = {
-  nyayo: {
-    name: "Nyayo National Stadium",
-    location: "Nairobi",
-  },
-  kasarani: {
-    name: "Moi International Sports Centre",
-    location: "Kasarani, Nairobi",
-  },
-  talanta: {
-    name: "Talanta Sports City",
-    location: "Jamhuri, Nairobi",
-  },
-};
-
+// Get today's date using the Kenya timezone
 function getTodayDate() {
-  const today = new Date();
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
 
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
+  const year = parts.find((part) => part.type === "year").value;
+  const month = parts.find((part) => part.type === "month").value;
+  const day = parts.find((part) => part.type === "day").value;
 
   return `${year}-${month}-${day}`;
 }
 
+function formatMatchDate(date) {
+  return new Date(`${date}T12:00:00`).toLocaleDateString("en-KE", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "Africa/Nairobi",
+  });
+}
+
 function UpcomingMatches() {
+  const [matches, setMatches] = useState([]);
+  const [stadiums, setStadiums] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  // Fetch matches and stadiums from Firestore
+  useEffect(() => {
+    async function loadUpcomingMatches() {
+      try {
+        setLoading(true);
+        setError("");
+
+        const [matchesData, stadiumsData] = await Promise.all([
+          getMatches(),
+          getStadiums(),
+        ]);
+
+        setMatches(matchesData);
+        setStadiums(stadiumsData);
+      } catch (err) {
+        console.error("Error loading upcoming matches:", err);
+        setError("We couldn't load upcoming matches. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadUpcomingMatches();
+  }, []);
+
   const today = getTodayDate();
 
-  // Find scheduled fixtures after today
-  const futureFixtures = upcomingFixtures.filter(
-    (match) => match.date > today
+  // Only show scheduled matches taking place after today
+  const futureFixtures = matches.filter(
+    (match) => match.date > today && match.status === "scheduled"
   );
 
   // Find the earliest upcoming gameweek
@@ -48,16 +79,20 @@ function UpcomingMatches() {
   }, null);
 
   // Display fixtures belonging to that gameweek
-  const gameweekMatches = futureFixtures.filter(
-    (match) => match.matchday === currentGameweek
-  );
-
-  function formatMatchDate(date) {
-    return new Date(`${date}T12:00:00`).toLocaleDateString("en-KE", {
-      weekday: "short",
-      day: "numeric",
-      month: "short",
+  const gameweekMatches = futureFixtures
+    .filter((match) => match.matchday === currentGameweek)
+    .sort((a, b) => {
+      return (
+        new Date(`${a.date}T12:00:00`) -
+        new Date(`${b.date}T12:00:00`)
+      );
     });
+
+  // Find a stadium using its Firestore document ID
+  function getStadium(stadiumId) {
+    if (!stadiumId) return null;
+
+    return stadiums.find((stadium) => stadium.id === stadiumId);
   }
 
   return (
@@ -75,18 +110,38 @@ function UpcomingMatches() {
           </h2>
 
           <p className="mt-2 text-sm text-gray-400">
-            {currentGameweek
+            {currentGameweek !== null
               ? `Matchday ${currentGameweek} fixtures`
               : "No upcoming gameweek fixtures"}
           </p>
         </div>
 
-        {/* Fixtures */}
-        {gameweekMatches.length > 0 ? (
+        {/* Loading state */}
+        {loading ? (
+          <div className="rounded-xl border border-[#303846] bg-[#181E29] px-5 py-12 text-center">
+            <p className="text-sm text-gray-400">
+              Loading upcoming matches...
+            </p>
+          </div>
+
+        ) : error ? (
+          /* Error state */
+          <div className="rounded-xl border border-red-500/30 bg-[#181E29] px-5 py-12 text-center">
+            <h3 className="text-lg font-bold text-red-400">
+              Unable to load matches
+            </h3>
+
+            <p className="mt-2 text-sm text-gray-400">
+              {error}
+            </p>
+          </div>
+
+        ) : gameweekMatches.length > 0 ? (
+          /* Fixtures */
           <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
 
             {gameweekMatches.map((match) => {
-              const stadium = stadiums[match.stadiumId];
+              const stadium = getStadium(match.stadiumId);
 
               return (
                 <div
@@ -174,7 +229,7 @@ function UpcomingMatches() {
                           {stadium?.name || "Venue to be confirmed"}
                         </p>
 
-                        {stadium && (
+                        {stadium?.location && (
                           <p className="mt-1 text-xs text-gray-400">
                             {stadium.location}
                           </p>
@@ -225,6 +280,7 @@ function UpcomingMatches() {
 
           </div>
         ) : (
+          /* Empty state */
           <div className="rounded-xl border border-[#303846] bg-[#181E29] px-5 py-12 text-center">
             <h3 className="text-lg font-bold">
               No upcoming matches

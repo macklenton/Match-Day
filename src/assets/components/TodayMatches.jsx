@@ -1,35 +1,76 @@
 
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { MapPin } from "lucide-react";
 
-import { matches } from "../../data/matchesData";
-import { stadiums } from "./stadiums/StadiumShowcase";
-
+import { getMatches, getStadiums } from "../firebase/matchService";
 import TeamLogo from "./TeamLogo";
 
+// Get today's date using the Kenya timezone
 function getTodayDate() {
-  const today = new Date();
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
 
-  const year = today.getFullYear();
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
+  const year = parts.find((part) => part.type === "year").value;
+  const month = parts.find((part) => part.type === "month").value;
+  const day = parts.find((part) => part.type === "day").value;
 
   return `${year}-${month}-${day}`;
 }
 
 function TodayMatches() {
+  const [matches, setMatches] = useState([]);
+  const [stadiums, setStadiums] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  // Fetch matches and stadiums from Firestore
+  useEffect(() => {
+    async function loadTodayMatches() {
+      try {
+        setLoading(true);
+        setError("");
+
+        const [matchesData, stadiumsData] = await Promise.all([
+          getMatches(),
+          getStadiums(),
+        ]);
+
+        setMatches(matchesData);
+        setStadiums(stadiumsData);
+      } catch (err) {
+        console.error("Error loading today's matches:", err);
+        setError("We couldn't load today's matches. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadTodayMatches();
+  }, []);
+
   const today = getTodayDate();
 
   // Get today's scheduled fixtures
-  const todayMatches = matches.filter(
-    (match) =>
-      match.status === "scheduled" &&
-      match.date === today
-  );
+  const todayMatches = matches
+    .filter(
+      (match) =>
+        match.status === "scheduled" &&
+        match.date === today
+    )
+    .sort((a, b) => {
+      return (a.time || "").localeCompare(b.time || "");
+    });
 
-  // Don't render this section when there are no matches today
-  if (todayMatches.length === 0) {
-    return null;
+  // Find a stadium using its Firestore document ID
+  function getStadium(stadiumId) {
+    if (!stadiumId) return null;
+
+    return stadiums.find((stadium) => stadium.id === stadiumId);
   }
 
   // Format today's date
@@ -39,7 +80,43 @@ function TodayMatches() {
     weekday: "long",
     day: "numeric",
     month: "long",
+    timeZone: "Africa/Nairobi",
   });
+
+  // Loading state
+  if (loading) {
+    return (
+      <section className="bg-[#090B10] px-4 py-12 text-white md:px-10 lg:px-16">
+        <div className="mx-auto max-w-7xl rounded-xl border border-[#303846] bg-[#181E29] px-5 py-12 text-center">
+          <p className="text-sm text-gray-400">
+            Loading today's matches...
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  // Error state
+  if (error) {
+    return (
+      <section className="bg-[#090B10] px-4 py-12 text-white md:px-10 lg:px-16">
+        <div className="mx-auto max-w-7xl rounded-xl border border-red-500/30 bg-[#181E29] px-5 py-12 text-center">
+          <h3 className="text-lg font-bold text-red-400">
+            Unable to load today's matches
+          </h3>
+
+          <p className="mt-2 text-sm text-gray-400">
+            {error}
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  // Don't render this section when there are no matches today
+  if (todayMatches.length === 0) {
+    return null;
+  }
 
   return (
     <section className="bg-[#090B10] px-4 py-12 text-white md:px-10 lg:px-16">
@@ -72,10 +149,7 @@ function TodayMatches() {
         <div className="grid gap-5 md:grid-cols-2">
 
           {todayMatches.map((match) => {
-            // Find the stadium assigned to this match
-            const stadium = stadiums.find(
-              (item) => item.id === match.stadiumId
-            );
+            const stadium = getStadium(match.stadiumId);
 
             return (
               <div
@@ -91,7 +165,9 @@ function TodayMatches() {
 
                   <span className="flex items-center gap-2 text-sm font-semibold text-gray-400">
                     <span className="h-2 w-2 rounded-full bg-orange-400"></span>
-                    {match.time || "Time TBC"}
+                    {match.time && match.time !== "TBD"
+                      ? match.time
+                      : "Time TBC"}
                   </span>
                 </div>
 

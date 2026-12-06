@@ -1,6 +1,8 @@
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { auth } from "../assets/firebase/firebase";
+import { getStadiums } from "../assets/firebase/matchService";
 
 import {
   MapPin,
@@ -11,107 +13,194 @@ import {
   Clock,
 } from "lucide-react";
 
-// Stadium stand information and ticket prices
-const stands = [
-  {
-    id: "west",
-    name: "West Stand",
-    category: "VIP",
-    price: 2500,
-  },
-  {
-    id: "east",
-    name: "East Stand",
-    category: "Premium",
-    price: 1800,
-  },
-  {
-    id: "north",
-    name: "North Stand",
-    category: "Regular",
-    price: 1000,
-  },
-  {
-    id: "south",
-    name: "South Stand",
-    category: "Economy",
-    price: 500,
-  },
-];
-
-const rows = ["A", "B", "C", "D"];
-const seatsPerRow = 10;
-
-// Demo unavailable seats.
-// Replace these with match-specific backend availability later.
-const bookedSeats = ["A3", "B7", "C2", "D9"];
-const reservedSeats = ["A5", "B2", "C6", "D4"];
+// --------------------------------------------------
+// COMPONENT
+// --------------------------------------------------
 
 function SeatSelection({ selectedStadium, selectedMatch }) {
   const navigate = useNavigate();
 
-  const [selectedStand, setSelectedStand] = useState("west");
+  const [stadiumConfig, setStadiumConfig] = useState(null);
+  const [selectedStand, setSelectedStand] = useState("");
   const [selectedSeats, setSelectedSeats] = useState([]);
 
-  // Find the currently selected stand
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  const stadiumName =
+    selectedStadium?.name || "No stadium selected";
+
+  // --------------------------------------------------
+  // LOAD STADIUM CONFIGURATION FROM FIRESTORE
+  // --------------------------------------------------
+
+  useEffect(() => {
+    if (!selectedStadium?.id) {
+      setStadiumConfig(null);
+      setSelectedSeats([]);
+      setSelectedStand("");
+      return;
+    }
+
+    let active = true;
+
+    const loadStadium = async () => {
+      setLoading(true);
+      setError("");
+      setStadiumConfig(null);
+      setSelectedSeats([]);
+
+      try {
+        const stadiums = await getStadiums();
+
+        const firestoreStadium = stadiums.find(
+          (stadium) => stadium.id === selectedStadium.id
+        );
+
+        if (!firestoreStadium) {
+          throw new Error(
+            `Stadium "${selectedStadium.id}" was not found in Firestore.`
+          );
+        }
+
+        if (!firestoreStadium.stands?.length) {
+          throw new Error(
+            "The stadium has no seating stands configured."
+          );
+        }
+
+        if (
+          !firestoreStadium.seatLayout?.rows?.length ||
+          !firestoreStadium.seatLayout?.seatsPerRow
+        ) {
+          throw new Error(
+            "The stadium seating layout is incomplete."
+          );
+        }
+
+        if (active) {
+          setStadiumConfig(firestoreStadium);
+          setSelectedStand(firestoreStadium.stands[0].id);
+        }
+      } catch (err) {
+        console.error("Stadium configuration error:", err);
+
+        if (active) {
+          setError(err.message || "Unable to load stadium information.");
+        }
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    };
+
+    loadStadium();
+
+    return () => {
+      active = false;
+    };
+  }, [selectedStadium?.id]);
+
+  // --------------------------------------------------
+  // RESET SEATS WHEN THE MATCH CHANGES
+  // --------------------------------------------------
+
+  useEffect(() => {
+    setSelectedSeats([]);
+  }, [selectedMatch?.id]);
+
+  // --------------------------------------------------
+  // STADIUM DATA FROM FIRESTORE
+  // --------------------------------------------------
+
+  const stands = stadiumConfig?.stands || [];
+
+  const rows = stadiumConfig?.seatLayout?.rows || [];
+
+  const seatsPerRow =
+    stadiumConfig?.seatLayout?.seatsPerRow || 0;
+
   const currentStand = stands.find(
     (stand) => stand.id === selectedStand
   );
 
-  const stadiumName = selectedStadium?.name || "No stadium selected";
+  // Support either priceKES or price in existing documents.
+  const getStandPrice = (stand) =>
+    Number(stand?.priceKES ?? stand?.price ?? 0);
 
-  // Format prices in Kenyan shillings
+  // --------------------------------------------------
+  // FORMAT PRICE
+  // --------------------------------------------------
+
   const formatPrice = (amount) =>
-    `KES ${amount.toLocaleString("en-KE")}`;
+    `KES ${Number(amount || 0).toLocaleString("en-KE")}`;
 
-  // Format match date
+  // --------------------------------------------------
+  // FORMAT MATCH DATE
+  // --------------------------------------------------
+
   const formatMatchDate = (date) => {
     if (!date) return "Date TBC";
 
-    return new Date(`${date}T12:00:00`).toLocaleDateString(
-      "en-KE",
-      {
-        weekday: "short",
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      }
-    );
-  };
+    const parsedDate = new Date(`${date}T12:00:00`);
 
-  // Determine seat availability
-  const getSeatStatus = (seatNumber) => {
-    if (bookedSeats.includes(seatNumber)) {
-      return "booked";
+    if (Number.isNaN(parsedDate.getTime())) {
+      return "Date TBC";
     }
 
-    if (reservedSeats.includes(seatNumber)) {
-      return "reserved";
-    }
-
-    return "available";
+    return parsedDate.toLocaleDateString("en-KE", {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "Africa/Nairobi",
+    });
   };
 
-  // Select or deselect a seat
+  // --------------------------------------------------
+  // SEAT AVAILABILITY
+  // --------------------------------------------------
+
+  // All seats are currently available for demonstration.
+  // Real availability will come from match-specific bookings.
+
+  const getSeatStatus = () => "available";
+
+  // --------------------------------------------------
+  // SELECT OR DESELECT A SEAT
+  // --------------------------------------------------
+
   const handleSeatClick = (seatNumber) => {
     const seatId = `${selectedStand}-${seatNumber}`;
-    const status = getSeatStatus(seatNumber);
 
-    if (status !== "available") return;
+    if (getSeatStatus(seatNumber) !== "available") {
+      return;
+    }
 
-    setSelectedSeats((previousSeats) =>
-      previousSeats.includes(seatId)
-        ? previousSeats.filter((seat) => seat !== seatId)
-        : [...previousSeats, seatId]
-    );
+    setSelectedSeats((previousSeats) => {
+      if (previousSeats.includes(seatId)) {
+        return previousSeats.filter(
+          (seat) => seat !== seatId
+        );
+      }
+
+      return [...previousSeats, seatId];
+    });
   };
 
-  // Seats selected in the currently displayed stand
-  const selectedSeatsForStand = selectedSeats
-    .filter((seat) => seat.startsWith(`${selectedStand}-`))
-    .map((seat) => seat.replace(`${selectedStand}-`, ""));
+  // --------------------------------------------------
+  // SELECTED SEATS IN CURRENT STAND
+  // --------------------------------------------------
 
-  // Calculate total price across all selected stands
+  const selectedSeatsForStand = selectedSeats.filter(
+    (seat) => seat.startsWith(`${selectedStand}-`)
+  );
+
+  // --------------------------------------------------
+  // CALCULATE TOTAL PRICE
+  // --------------------------------------------------
+
   const totalPrice = selectedSeats.reduce((total, seat) => {
     const standId = seat.split("-")[0];
 
@@ -119,10 +208,13 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
       (item) => item.id === standId
     );
 
-    return total + (stand?.price || 0);
+    return total + getStandPrice(stand);
   }, 0);
 
-  // Prepare seat information for checkout
+  // --------------------------------------------------
+  // PREPARE SEAT DETAILS
+  // --------------------------------------------------
+
   const selectedSeatDetails = selectedSeats.map((seat) => {
     const [standId, seatNumber] = seat.split("-");
 
@@ -132,34 +224,60 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
 
     return {
       standId,
-      standName: stand.name,
-      category: stand.category,
+      standName: stand?.name || "Unknown Stand",
+      category: stand?.category || "Standard",
       seatNumber,
-      price: stand.price,
+      price: getStandPrice(stand),
     };
   });
 
-  // Continue to checkout
+  // --------------------------------------------------
+  // CONTINUE TO CHECKOUT
+  // --------------------------------------------------
+
   const handleContinueToCheckout = () => {
     if (
       !selectedMatch ||
       !selectedStadium ||
+      !stadiumConfig ||
       selectedSeats.length === 0
     ) {
       return;
     }
 
-    navigate("/checkout", {
-      state: {
-        match: selectedMatch,
-        stadium: selectedStadium,
-        seats: selectedSeatDetails,
-        totalPrice,
+    const checkoutData = {
+      match: selectedMatch,
+      stadium: {
+        ...selectedStadium,
+        ...stadiumConfig,
       },
+      matchId: selectedMatch.id,
+      stadiumId: stadiumConfig.id,
+      seats: selectedSeatDetails,
+      seatIds: selectedSeats,
+      totalPrice,
+    };
+
+    if (!auth.currentUser) {
+      navigate("/login", {
+        state: {
+          from: "/checkout",
+          checkoutData,
+        },
+      });
+
+      return;
+    }
+
+    navigate("/checkout", {
+      state: checkoutData,
     });
   };
 
-  // Show message when no stadium has been selected
+  // --------------------------------------------------
+  // NO STADIUM SELECTED
+  // --------------------------------------------------
+
   if (!selectedStadium) {
     return (
       <section
@@ -167,7 +285,6 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
         className="bg-[#090B10] px-5 py-20 text-white sm:px-8 lg:px-16"
       >
         <div className="mx-auto max-w-3xl rounded-2xl border border-white/10 bg-[#11151D] px-6 py-16 text-center">
-
           <div className="mx-auto mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-[#C6F36B]/10 text-[#C6F36B]">
             <Armchair size={30} />
           </div>
@@ -178,33 +295,135 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
 
           <p className="mx-auto mt-4 max-w-lg text-sm leading-7 text-gray-400">
             Select Nyayo, Kasarani or Talanta from the stadium
-            showcase above. Your chosen stadium's seating section
-            will appear here.
+            showcase above. Your selected stadium's seating
+            section will appear here.
           </p>
 
           <p className="mt-6 text-xs font-semibold uppercase tracking-widest text-[#C6F36B]">
             Your seats. Your matchday.
           </p>
-
         </div>
       </section>
     );
   }
+
+  // --------------------------------------------------
+  // LOADING STATE
+  // --------------------------------------------------
+
+  if (loading) {
+    return (
+      <section className="bg-[#090B10] px-5 py-20 text-center text-white">
+        <div className="mx-auto max-w-3xl rounded-2xl border border-white/10 bg-[#11151D] p-12">
+          <Armchair
+            size={32}
+            className="mx-auto mb-4 animate-pulse text-[#C6F36B]"
+          />
+
+          <h2 className="text-xl font-bold">
+            Loading Stadium Seating
+          </h2>
+
+          <p className="mt-3 text-sm text-gray-400">
+            Retrieving the seating configuration for {stadiumName}.
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  // --------------------------------------------------
+  // ERROR STATE
+  // --------------------------------------------------
+
+  if (error) {
+    return (
+      <section className="bg-[#090B10] px-5 py-20 text-center text-white">
+        <div className="mx-auto max-w-3xl rounded-2xl border border-red-500/20 bg-[#11151D] p-12">
+          <Armchair
+            size={32}
+            className="mx-auto mb-4 text-red-400"
+          />
+
+          <h2 className="text-xl font-bold">
+            Unable to Load Stadium
+          </h2>
+
+          <p className="mt-3 text-sm text-gray-400">
+            {error}
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  // --------------------------------------------------
+  // STADIUM CONFIGURATION CHECK
+  // --------------------------------------------------
+
+  if (!stadiumConfig || stands.length === 0) {
+    return null;
+  }
+
+  // --------------------------------------------------
+  // HELPER: RENDER A STAND BUTTON
+  // --------------------------------------------------
+
+  const renderStandButton = (standId) => {
+    const stand = stands.find(
+      (item) => item.id === standId
+    );
+
+    if (!stand) return null;
+
+    const isSelected = selectedStand === stand.id;
+
+    return (
+      <button
+        key={stand.id}
+        type="button"
+        onClick={() => setSelectedStand(stand.id)}
+        aria-pressed={isSelected}
+        className={`flex flex-col items-center justify-center rounded-lg border px-3 py-4 text-center transition ${
+          isSelected
+            ? "border-[#C6F36B] bg-[#C6F36B] text-[#090B10]"
+            : "border-white/10 bg-[#181E29] text-white hover:border-[#C6F36B]"
+        }`}
+      >
+        <span className="text-xs font-bold sm:text-sm">
+          {stand.name}
+        </span>
+
+        <span className="mt-2 text-[10px]">
+          {stand.category}
+        </span>
+
+        <span className="mt-2 text-[10px]">
+          {formatPrice(getStandPrice(stand))}
+        </span>
+      </button>
+    );
+  };
+
+  // --------------------------------------------------
+  // MAIN SEAT SELECTION INTERFACE
+  // --------------------------------------------------
 
   return (
     <section
       id="seat-selection"
       className="min-h-screen bg-[#090B10] px-4 py-12 text-white sm:px-8 lg:px-16"
     >
-      {/* Page heading */}
-      <div className="mx-auto mb-10 max-w-7xl">
+      {/* PAGE HEADING */}
 
+      <div className="mx-auto mb-10 max-w-7xl">
         <p className="mb-3 text-sm font-bold uppercase tracking-[0.2em] text-[#C6F36B]">
           Your Matchday Experience
         </p>
 
         <h2 className="text-3xl font-black sm:text-4xl">
-          Select Your <span className="text-[#C6F36B]">Seats.</span>
+          Select Your{" "}
+          <span className="text-[#C6F36B]">Seats.</span>
         </h2>
 
         <p className="mt-3 flex items-center gap-2 text-sm text-gray-400">
@@ -212,7 +431,6 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           {stadiumName}, Kenya
         </p>
 
-        {/* Selected stadium */}
         <div className="mt-5 inline-flex flex-wrap items-center gap-2 rounded-lg border border-[#C6F36B]/20 bg-[#C6F36B]/10 px-4 py-3 text-sm">
           <Check size={16} className="text-[#C6F36B]" />
 
@@ -225,10 +443,10 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           </span>
         </div>
 
-        {/* Selected match */}
+        {/* SELECTED MATCH */}
+
         {selectedMatch && (
           <div className="mt-6 rounded-2xl border border-[#303846] bg-[#181E29] p-5 sm:p-6">
-
             <p className="mb-3 text-xs font-bold uppercase tracking-widest text-[#C6F36B]">
               Your Selected Fixture
             </p>
@@ -244,16 +462,13 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             </h3>
 
             <div className="mt-5 flex flex-wrap gap-5">
-
               <div className="flex items-center gap-2 text-sm text-gray-400">
                 <CalendarDays
                   size={17}
                   className="text-[#C6F36B]"
                 />
 
-                <span>
-                  {formatMatchDate(selectedMatch.date)}
-                </span>
+                {formatMatchDate(selectedMatch.date)}
               </div>
 
               <div className="flex items-center gap-2 text-sm text-gray-400">
@@ -262,29 +477,27 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                   className="text-[#C6F36B]"
                 />
 
-                <span>
-                  {selectedMatch.time &&
-                  selectedMatch.time !== "TBD"
-                    ? selectedMatch.time
-                    : "Time TBC"}
-                </span>
+                {selectedMatch.time &&
+                selectedMatch.time !== "TBD"
+                  ? selectedMatch.time
+                  : "Time TBC"}
               </div>
 
               <div className="text-sm text-gray-400">
-                Matchday {selectedMatch.matchday}
+                Matchday {selectedMatch.matchday || "TBC"}
               </div>
-
             </div>
           </div>
         )}
-
       </div>
+
+      {/* MAIN CONTENT */}
 
       <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1fr_320px]">
 
-        {/* Seat selection area */}
-        <div className="min-w-0 rounded-2xl border border-white/10 bg-[#11151D] p-4 sm:p-7">
+        {/* SEATING AREA */}
 
+        <div className="min-w-0 rounded-2xl border border-white/10 bg-[#11151D] p-4 sm:p-7">
           <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
             <h3 className="text-xl font-bold">
               Stadium Seating Map
@@ -295,57 +508,25 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             </span>
           </div>
 
-          {/* Stadium layout */}
+          {/* STADIUM LAYOUT */}
+
           <div className="rounded-xl border border-white/10 bg-[#090B10] p-3 sm:p-6">
 
-            {/* North stand */}
+            {/* NORTH STAND */}
+
             <div className="mb-5 text-center">
-
-              <p className="mb-3 text-xs font-bold uppercase tracking-widest text-gray-400">
-                North Stand
-              </p>
-
-              <button
-                onClick={() => setSelectedStand("north")}
-                className={`rounded-lg border px-5 py-2 text-sm font-bold transition ${
-                  selectedStand === "north"
-                    ? "border-[#C6F36B] bg-[#C6F36B] text-[#090B10]"
-                    : "border-white/10 bg-[#181E29] hover:border-[#C6F36B]"
-                }`}
-              >
-                North · Regular
-              </button>
-
+              {renderStandButton("north")}
             </div>
 
-            {/* West, pitch and East */}
+            {/* WEST, PITCH AND EAST */}
+
             <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 sm:gap-5">
 
-              {/* West stand */}
-              <button
-                onClick={() => setSelectedStand("west")}
-                className={`flex min-h-44 flex-col items-center justify-center rounded-lg border px-2 py-4 text-center transition sm:px-4 ${
-                  selectedStand === "west"
-                    ? "border-[#C6F36B] bg-[#C6F36B] text-[#090B10]"
-                    : "border-white/10 bg-[#181E29] hover:border-[#C6F36B]"
-                }`}
-              >
-                <span className="text-xs font-bold sm:text-sm">
-                  West
-                </span>
+              {renderStandButton("west")}
 
-                <span className="mt-2 text-[10px] sm:text-xs">
-                  VIP
-                </span>
+              {/* FOOTBALL PITCH */}
 
-                <span className="mt-2 text-[10px]">
-                  KES 2,500
-                </span>
-              </button>
-
-              {/* Football pitch */}
               <div className="relative flex aspect-[1.4/1] items-center justify-center overflow-hidden rounded-lg border-2 border-[#C6F36B]/40 bg-[#174C35]">
-
                 <div className="absolute inset-3 rounded border border-white/40" />
 
                 <div className="absolute left-1/2 top-0 h-full border-l border-white/40" />
@@ -359,175 +540,132 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                 <span className="z-10 text-[10px] font-black uppercase tracking-widest text-white/80 sm:text-sm">
                   Pitch
                 </span>
-
               </div>
 
-              {/* East stand */}
-              <button
-                onClick={() => setSelectedStand("east")}
-                className={`flex min-h-44 flex-col items-center justify-center rounded-lg border px-2 py-4 text-center transition sm:px-4 ${
-                  selectedStand === "east"
-                    ? "border-[#C6F36B] bg-[#C6F36B] text-[#090B10]"
-                    : "border-white/10 bg-[#181E29] hover:border-[#C6F36B]"
-                }`}
-              >
-                <span className="text-xs font-bold sm:text-sm">
-                  East
-                </span>
-
-                <span className="mt-2 text-[10px] sm:text-xs">
-                  Premium
-                </span>
-
-                <span className="mt-2 text-[10px]">
-                  KES 1,800
-                </span>
-              </button>
+              {renderStandButton("east")}
 
             </div>
 
-            {/* South stand */}
+            {/* SOUTH STAND */}
+
             <div className="mt-5 text-center">
-
-              <button
-                onClick={() => setSelectedStand("south")}
-                className={`rounded-lg border px-5 py-2 text-sm font-bold transition ${
-                  selectedStand === "south"
-                    ? "border-[#C6F36B] bg-[#C6F36B] text-[#090B10]"
-                    : "border-white/10 bg-[#181E29] hover:border-[#C6F36B]"
-                }`}
-              >
-                South · Economy
-              </button>
-
+              {renderStandButton("south")}
             </div>
-
           </div>
 
-          {/* Selected stand seat grid */}
+          {/* SEAT GRID */}
+
           <div className="mt-8">
+            {currentStand ? (
+              <>
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-lg font-bold">
+                      {currentStand.name}
+                    </h3>
 
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-
-              <div>
-                <h3 className="text-lg font-bold">
-                  {currentStand.name}
-                </h3>
-
-                <p className="mt-1 text-sm text-gray-400">
-                  {currentStand.category} seating ·{" "}
-                  {formatPrice(currentStand.price)} per seat
-                </p>
-              </div>
-
-              <span className="rounded-lg bg-[#C6F36B]/10 px-3 py-2 text-sm font-bold text-[#C6F36B]">
-                {selectedSeatsForStand.length} selected
-              </span>
-
-            </div>
-
-            {/* Seat grid */}
-            <div className="overflow-x-auto rounded-xl bg-[#090B10] p-4">
-
-              <div className="mx-auto min-w-[340px] max-w-lg">
-
-                {rows.map((row) => (
-                  <div
-                    key={row}
-                    className="mb-3 flex items-center justify-center gap-2"
-                  >
-
-                    <span className="w-5 text-xs font-bold text-gray-500">
-                      {row}
-                    </span>
-
-                    {Array.from(
-                      { length: seatsPerRow },
-                      (_, index) => {
-                        const seatNumber = `${row}${index + 1}`;
-                        const status = getSeatStatus(seatNumber);
-
-                        const seatId = `${selectedStand}-${seatNumber}`;
-
-                        const isSelected =
-                          selectedSeats.includes(seatId);
-
-                        return (
-                          <button
-                            key={seatNumber}
-                            type="button"
-                            disabled={
-                              status !== "available"
-                            }
-                            onClick={() =>
-                              handleSeatClick(seatNumber)
-                            }
-                            title={`${seatNumber} - ${
-                              isSelected ? "Selected" : status
-                            }`}
-                            aria-label={`Seat ${seatNumber}, ${
-                              isSelected ? "selected" : status
-                            }`}
-                            aria-pressed={isSelected}
-                            className={`h-7 w-7 rounded-t-lg rounded-b-sm text-[9px] font-bold transition sm:h-8 sm:w-8 sm:text-[10px] ${
-                              isSelected
-                                ? "bg-[#60A5FA] text-white ring-2 ring-white"
-                                : status === "booked"
-                                  ? "cursor-not-allowed bg-red-500/80 text-white/70"
-                                  : status === "reserved"
-                                    ? "cursor-not-allowed bg-yellow-500 text-black"
-                                    : "bg-[#C6F36B] text-[#090B10] hover:scale-110 hover:bg-white"
-                            }`}
-                          >
-                            {index + 1}
-                          </button>
-                        );
-                      }
-                    )}
-
+                    <p className="mt-1 text-sm text-gray-400">
+                      {currentStand.category} seating ·{" "}
+                      {formatPrice(getStandPrice(currentStand))} per seat
+                    </p>
                   </div>
-                ))}
 
-                <p className="mt-5 text-center text-xs text-gray-500">
-                  FRONT ROW · FACING THE PITCH
-                </p>
+                  <span className="rounded-lg bg-[#C6F36B]/10 px-3 py-2 text-sm font-bold text-[#C6F36B]">
+                    {selectedSeatsForStand.length} selected
+                  </span>
+                </div>
 
-              </div>
+                <div className="overflow-x-auto rounded-xl bg-[#090B10] p-4">
+                  <div className="mx-auto min-w-[340px] max-w-lg">
+                    {rows.map((row) => (
+                      <div
+                        key={row}
+                        className="mb-3 flex items-center justify-center gap-2"
+                      >
+                        <span className="w-5 text-xs font-bold text-gray-500">
+                          {row}
+                        </span>
+
+                        {Array.from(
+                          { length: seatsPerRow },
+                          (_, index) => {
+                            const seatNumber = `${row}${index + 1}`;
+
+                            const seatId = `${selectedStand}-${seatNumber}`;
+
+                            const isSelected =
+                              selectedSeats.includes(seatId);
+
+                            return (
+                              <button
+                                key={seatNumber}
+                                type="button"
+                                onClick={() =>
+                                  handleSeatClick(seatNumber)
+                                }
+                                title={`Seat ${seatNumber} - ${
+                                  isSelected ? "Selected" : "Available"
+                                }`}
+                                aria-label={`Seat ${seatNumber}, ${
+                                  isSelected ? "selected" : "available"
+                                }`}
+                                aria-pressed={isSelected}
+                                className={`h-7 w-7 rounded-t-lg rounded-b-sm text-[9px] font-bold transition sm:h-8 sm:w-8 sm:text-[10px] ${
+                                  isSelected
+                                    ? "bg-[#60A5FA] text-white ring-2 ring-white"
+                                    : "bg-[#C6F36B] text-[#090B10] hover:scale-110 hover:bg-white"
+                                }`}
+                              >
+                                {index + 1}
+                              </button>
+                            );
+                          }
+                        )}
+                      </div>
+                    ))}
+
+                    <p className="mt-5 text-center text-xs text-gray-500">
+                      FRONT ROW · FACING THE PITCH
+                    </p>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p className="rounded-lg bg-[#090B10] p-5 text-sm text-gray-400">
+                Select a stand to view its seats.
+              </p>
+            )}
+          </div>
+
+          {/* SEAT LEGEND */}
+
+          <div className="mt-7 flex flex-wrap gap-x-6 gap-y-3 border-t border-white/10 pt-6">
+            <div className="flex items-center gap-2">
+              <span className="h-3 w-3 rounded-sm bg-[#C6F36B]" />
+              <span className="text-xs text-gray-400">
+                Available
+              </span>
             </div>
 
+            <div className="flex items-center gap-2">
+              <span className="h-3 w-3 rounded-sm bg-[#60A5FA]" />
+              <span className="text-xs text-gray-400">
+                Selected
+              </span>
+            </div>
           </div>
 
-          {/* Seat legend */}
-          <div className="mt-7 flex flex-wrap gap-x-6 gap-y-3 border-t border-white/10 pt-6">
-
-            {[
-              ["bg-[#C6F36B]", "Available"],
-              ["bg-yellow-500", "Reserved"],
-              ["bg-red-500", "Booked"],
-              ["bg-[#60A5FA]", "Selected"],
-            ].map(([color, label]) => (
-              <div
-                key={label}
-                className="flex items-center gap-2"
-              >
-                <span className={`h-3 w-3 rounded-sm ${color}`} />
-
-                <span className="text-xs text-gray-400">
-                  {label}
-                </span>
-              </div>
-            ))}
-
-          </div>
-
+          <p className="mt-4 text-xs leading-6 text-gray-500">
+            Seat availability is currently a demonstration.
+            Selecting a seat does not reserve or hold it.
+          </p>
         </div>
 
-        {/* Booking summary */}
+        {/* BOOKING SUMMARY */}
+
         <aside className="h-fit rounded-2xl border border-white/10 bg-[#11151D] p-6 lg:sticky lg:top-24">
 
-          {/* Summary heading */}
           <div className="mb-6 flex items-center gap-3">
-
             <div className="rounded-lg bg-[#C6F36B]/10 p-3 text-[#C6F36B]">
               <Ticket size={22} />
             </div>
@@ -541,12 +679,11 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                 Your selected seats
               </p>
             </div>
-
           </div>
 
-          {/* Match and stadium information */}
-          <div className="space-y-4 border-b border-white/10 pb-5">
+          {/* MATCH AND STADIUM */}
 
+          <div className="space-y-4 border-b border-white/10 pb-5">
             {selectedMatch && (
               <div>
                 <p className="text-xs text-gray-500">
@@ -583,34 +720,29 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                 {selectedSeats.length}
               </span>
             </div>
-
           </div>
 
-          {/* Selected seat details */}
-          <div className="py-5">
+          {/* SELECTED SEAT DETAILS */}
 
+          <div className="py-5">
             <p className="mb-3 text-xs font-bold uppercase tracking-wider text-gray-500">
               Seat Details
             </p>
 
             {selectedSeats.length === 0 ? (
               <div className="rounded-lg bg-[#090B10] p-4 text-sm text-gray-500">
-
                 <Armchair size={20} className="mb-2" />
 
-                No seats selected yet. Choose an available seat
-                from the map.
-
+                No seats selected yet. Choose an available
+                seat from the map.
               </div>
             ) : (
               <div className="space-y-3">
-
                 {selectedSeatDetails.map((seat) => (
                   <div
                     key={`${seat.standId}-${seat.seatNumber}`}
                     className="flex items-center justify-between gap-2 text-sm"
                   >
-
                     <div>
                       <p className="font-semibold">
                         {seat.standName} · {seat.seatNumber}
@@ -624,20 +756,16 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                     <span className="text-gray-400">
                       {formatPrice(seat.price)}
                     </span>
-
                   </div>
                 ))}
-
               </div>
             )}
-
           </div>
 
-          {/* Total and checkout */}
+          {/* TOTAL AND CHECKOUT */}
+
           <div className="border-t border-white/10 pt-5">
-
             <div className="mb-5 flex items-center justify-between">
-
               <span className="text-sm text-gray-400">
                 Total Amount
               </span>
@@ -645,7 +773,6 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
               <span className="text-xl font-black text-[#C6F36B]">
                 {formatPrice(totalPrice)}
               </span>
-
             </div>
 
             <button
@@ -654,17 +781,16 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
               disabled={
                 selectedSeats.length === 0 ||
                 !selectedMatch ||
-                !selectedStadium
+                !selectedStadium ||
+                !stadiumConfig
               }
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#C6F36B] px-5 py-4 text-sm font-black text-[#090B10] transition hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
             >
-
               <Check size={18} />
 
               {selectedSeats.length > 0
                 ? "Continue to Checkout"
                 : "Select Your Seats"}
-
             </button>
 
             {!selectedMatch && (
@@ -672,11 +798,8 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                 Select a match from Explore Matches before booking.
               </p>
             )}
-
           </div>
-
         </aside>
-
       </div>
     </section>
   );

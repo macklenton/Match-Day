@@ -1,6 +1,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+
 import {
   ChevronLeft,
   ChevronRight,
@@ -12,73 +13,172 @@ import {
 import TeamLogo from "../TeamLogo";
 
 import {
-  matches,
-  gameweeks,
-  getCurrentGameweek,
-} from "../../../data/matchesData";
+  getMatches,
+  getStadiums,
+} from "../../firebase/matchService";
 
-import { stadiums } from "../stadiums/StadiumShowcase";
+// Get today's date using the Kenya timezone
+function getTodayDate() {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Nairobi",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
 
-function MatchdayFixtures() {
-  // Get today's date in YYYY-MM-DD format
-  const today = new Date();
+  const year = parts.find((part) => part.type === "year").value;
+  const month = parts.find((part) => part.type === "month").value;
+  const day = parts.find((part) => part.type === "day").value;
 
-  const todayString = [
-    today.getFullYear(),
-    String(today.getMonth() + 1).padStart(2, "0"),
-    String(today.getDate()).padStart(2, "0"),
-  ].join("-");
+  return `${year}-${month}-${day}`;
+}
 
-  // Automatically select the current gameweek
-  const [selectedGameweek, setSelectedGameweek] = useState(
-    () => getCurrentGameweek()
+// Determine the current gameweek from Firestore fixtures
+function getCurrentGameweekFromMatches(matches, today) {
+  // Exclude fixtures that should not count towards gameweek progress
+  const eligibleMatches = matches.filter(
+    (match) => match.countsForGameweekProgress !== false
   );
 
-  // Update the selected gameweek when the data changes
+  // Find fixtures taking place today or in the future
+  const futureMatches = eligibleMatches.filter(
+    (match) => match.date >= today
+  );
+
+  if (futureMatches.length > 0) {
+    return Math.min(
+      ...futureMatches.map((match) => Number(match.matchday))
+    );
+  }
+
+  // If there are no future fixtures, use the latest available gameweek
+  if (eligibleMatches.length > 0) {
+    return Math.max(
+      ...eligibleMatches.map((match) => Number(match.matchday))
+    );
+  }
+
+  return null;
+}
+
+// Determine whether a fixture should display as finished
+function getMatchStatus(match, today) {
+  if (match.status === "finished" || match.date < today) {
+    return "finished";
+  }
+
+  return match.status;
+}
+
+// Format match dates
+function formatDate(date) {
+  return new Date(`${date}T12:00:00`).toLocaleDateString("en-KE", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    timeZone: "Africa/Nairobi",
+  });
+}
+
+function MatchdayFixtures() {
+  const [matches, setMatches] = useState([]);
+  const [stadiums, setStadiums] = useState([]);
+  const [selectedGameweek, setSelectedGameweek] = useState(null);
+
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const today = getTodayDate();
+
+  // Fetch matches and stadiums from Firestore
   useEffect(() => {
-    setSelectedGameweek(getCurrentGameweek());
+    async function loadFixtures() {
+      try {
+        setLoading(true);
+        setError("");
+
+        const [matchesData, stadiumsData] = await Promise.all([
+          getMatches(),
+          getStadiums(),
+        ]);
+
+        setMatches(matchesData);
+        setStadiums(stadiumsData);
+
+        // Automatically select the current gameweek
+        const currentGameweek = getCurrentGameweekFromMatches(
+          matchesData,
+          getTodayDate()
+        );
+
+        setSelectedGameweek(currentGameweek);
+      } catch (err) {
+        console.error("Error loading matchday fixtures:", err);
+        setError("We couldn't load the season fixtures. Please try again.");
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    loadFixtures();
   }, []);
+
+  // Get all available gameweeks from Firestore
+  const gameweeks = useMemo(() => {
+    return [
+      ...new Set(
+        matches
+          .map((match) => Number(match.matchday))
+          .filter((gameweek) => Number.isFinite(gameweek))
+      ),
+    ].sort((a, b) => a - b);
+  }, [matches]);
 
   // Get fixtures for the selected gameweek
   const gameweekMatches = useMemo(() => {
     return matches
-      .filter((match) => match.matchday === selectedGameweek)
-      .sort((a, b) => new Date(a.date) - new Date(b.date));
-  }, [selectedGameweek]);
+      .filter(
+        (match) => Number(match.matchday) === selectedGameweek
+      )
+      .map((match) => ({
+        ...match,
+        displayStatus: getMatchStatus(match, today),
+      }))
+      .sort((a, b) => {
+        const dateDifference = a.date.localeCompare(b.date);
+
+        if (dateDifference !== 0) {
+          return dateDifference;
+        }
+
+        return (a.time || "").localeCompare(b.time || "");
+      });
+  }, [matches, selectedGameweek, today]);
 
   // Find selected gameweek position
   const currentIndex = gameweeks.indexOf(selectedGameweek);
 
   // Previous gameweek
-  const goToPrevious = () => {
+  function goToPrevious() {
     if (currentIndex > 0) {
       setSelectedGameweek(gameweeks[currentIndex - 1]);
     }
-  };
+  }
 
   // Next gameweek
-  const goToNext = () => {
-    if (currentIndex < gameweeks.length - 1) {
+  function goToNext() {
+    if (currentIndex >= 0 && currentIndex < gameweeks.length - 1) {
       setSelectedGameweek(gameweeks[currentIndex + 1]);
     }
-  };
-
-  // Format match dates
-  const formatDate = (date) => {
-    return new Date(`${date}T00:00:00`).toLocaleDateString("en-KE", {
-      weekday: "short",
-      day: "numeric",
-      month: "short",
-    });
-  };
+  }
 
   // Count completed and upcoming matches
   const finishedCount = gameweekMatches.filter(
-    (match) => match.status === "finished"
+    (match) => match.displayStatus === "finished"
   ).length;
 
   const scheduledCount = gameweekMatches.filter(
-    (match) => match.status === "scheduled"
+    (match) => match.displayStatus === "scheduled"
   ).length;
 
   // Group fixtures by date
@@ -90,6 +190,51 @@ function MatchdayFixtures() {
     groups[match.date].push(match);
     return groups;
   }, {});
+
+  // Find a stadium using its Firestore document ID
+  function getStadium(stadiumId) {
+    if (!stadiumId) return null;
+
+    return stadiums.find(
+      (stadium) => stadium.id === stadiumId
+    );
+  }
+
+  // Loading state
+  if (loading) {
+    return (
+      <section
+        id="fixtures"
+        className="bg-[#090B10] px-5 py-16 text-white md:px-10 lg:px-16"
+      >
+        <div className="mx-auto max-w-7xl rounded-xl border border-white/10 bg-[#11151D] px-5 py-12 text-center">
+          <p className="text-sm text-gray-400">
+            Loading season fixtures...
+          </p>
+        </div>
+      </section>
+    );
+  }
+
+  // Error state
+  if (error) {
+    return (
+      <section
+        id="fixtures"
+        className="bg-[#090B10] px-5 py-16 text-white md:px-10 lg:px-16"
+      >
+        <div className="mx-auto max-w-7xl rounded-xl border border-red-500/30 bg-[#11151D] px-5 py-12 text-center">
+          <h3 className="text-lg font-bold text-red-400">
+            Unable to load fixtures
+          </h3>
+
+          <p className="mt-2 text-sm text-gray-400">
+            {error}
+          </p>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -122,9 +267,10 @@ function MatchdayFixtures() {
             </p>
 
             <h3 className="mt-1 text-2xl font-black">
-              Gameweek {selectedGameweek}
+              Gameweek {selectedGameweek ?? "—"}
+
               <span className="ml-2 text-sm font-medium text-gray-500">
-                of 34
+                of {gameweeks.length > 0 ? gameweeks.length : 0}
               </span>
             </h3>
           </div>
@@ -141,13 +287,16 @@ function MatchdayFixtures() {
             </button>
 
             <span className="min-w-24 text-center text-sm font-bold text-[#C6F36B]">
-              {currentIndex + 1} / {gameweeks.length}
+              {currentIndex >= 0 ? currentIndex + 1 : 0} / {gameweeks.length}
             </span>
 
             <button
               type="button"
               onClick={goToNext}
-              disabled={currentIndex === gameweeks.length - 1}
+              disabled={
+                currentIndex < 0 ||
+                currentIndex === gameweeks.length - 1
+              }
               aria-label="Next gameweek"
               className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 text-white transition hover:border-[#C6F36B] hover:bg-[#C6F36B] hover:text-black disabled:cursor-not-allowed disabled:opacity-30"
             >
@@ -188,12 +337,8 @@ function MatchdayFixtures() {
               {/* Match cards */}
               <div className="grid gap-4 md:grid-cols-2">
                 {dateMatches.map((match) => {
-                  const isFinished = match.status === "finished";
-
-                  // Find the stadium assigned to this fixture
-                  const stadium = stadiums.find(
-                    (item) => item.id === match.stadiumId
-                  );
+                  const isFinished = match.displayStatus === "finished";
+                  const stadium = getStadium(match.stadiumId);
 
                   return (
                     <div
@@ -215,7 +360,11 @@ function MatchdayFixtures() {
 
                         <span className="flex items-center gap-2 text-xs font-semibold text-gray-400">
                           <Clock size={14} />
-                          {isFinished ? "FT" : match.time || "Time TBA"}
+                          {isFinished
+                            ? "FT"
+                            : match.time && match.time !== "TBD"
+                              ? match.time
+                              : "Time TBA"}
                         </span>
                       </div>
 
@@ -240,7 +389,7 @@ function MatchdayFixtures() {
                         <div className="flex min-w-20 flex-col items-center">
                           {isFinished ? (
                             <span className="text-2xl font-black tabular-nums">
-                              {match.homeScore} - {match.awayScore}
+                              {match.homeScore ?? "—"} - {match.awayScore ?? "—"}
                             </span>
                           ) : (
                             <span className="text-sm font-black text-gray-500">
@@ -272,6 +421,7 @@ function MatchdayFixtures() {
                       {/* Stadium information */}
                       <div className="mt-5 flex items-center gap-2 border-t border-white/10 pt-4 text-xs text-gray-400">
                         <MapPin size={14} className="shrink-0 text-[#C6F36B]" />
+
                         <span>
                           {stadium
                             ? stadium.name

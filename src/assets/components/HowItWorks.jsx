@@ -1,7 +1,8 @@
 import {
   Search,
   Armchair,
-  Ticket
+  Ticket,
+  
 } from "lucide-react";
 const steps = [
   {

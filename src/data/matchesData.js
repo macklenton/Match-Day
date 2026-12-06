@@ -1,11 +1,5 @@
-
-const stadiumIds = ["nyayo", "kasarani", "talanta"];
-
 // Demo stadium assignment.
 // This cycles through the three stadiums for demonstration only.
-const getDemoStadium = (index) => {
-  return stadiumIds[index % stadiumIds.length];
-};
 
 const completedMatches = [
   // MATCHDAY 8
@@ -46,7 +40,7 @@ const completedMatches = [
   homeScore: match[3],
   awayTeam: match[4],
   awayScore: match[5],
-  stadiumId: match[6] ?? getDemoStadium(index),
+  stadiumId: null,
   status: "finished",
   time: null,
 }));
@@ -204,7 +198,7 @@ const scheduledMatches = [
   time: match[2],
   homeTeam: match[3],
   awayTeam: match[4],
-  stadiumId: match[5] ?? getDemoStadium(index),
+  stadiumId:null,
   homeScore: null,
   awayScore: null,
   status: "scheduled",

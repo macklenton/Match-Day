@@ -23,3 +23,7 @@ dist-ssr
 *.sln
 *.sw?
 .env
+backend/.env
+# Firebase Admin service account credentials
+serviceAccount*.json
+*-firebase-adminsdk-*.json
