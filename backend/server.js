@@ -1,4 +1,3 @@
-
 const express = require("express");
 const cors = require("cors");
 const axios = require("axios");
@@ -6,9 +5,54 @@ const crypto = require("crypto");
 const dotenv = require("dotenv");
 const path = require("path");
 
+const { adminAuth, db } = require("./firebaseAdmin");
 // --------------------------------------------------
 // LOAD ENVIRONMENT VARIABLES
 // --------------------------------------------------
+
+/**
+ * VERIFY FIREBASE CUSTOMER AUTHENTICATION
+ */
+async function verifyFirebaseToken(req, res, next) {
+  try {
+    const authHeader = req.headers.authorization;
+
+    // Require a Bearer token
+    if (!authHeader || !authHeader.startsWith("Bearer ")) {
+      return res.status(401).json({
+        success: false,
+        message: "Authentication required. Please sign in.",
+      });
+    }
+
+    const idToken = authHeader.split(" ")[1];
+
+    if (!idToken) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid authentication token.",
+      });
+    }
+
+    // Verify the token with Firebase Admin
+    const decodedToken = await adminAuth.verifyIdToken(idToken);
+
+    // Attach verified customer identity to the request
+    req.user = {
+      uid: decodedToken.uid,
+      email: decodedToken.email || null,
+    };
+
+    next();
+  } catch (error) {
+    console.error("Firebase authentication failed:", error.message);
+
+    return res.status(401).json({
+      success: false,
+      message: "Your session is invalid or expired. Please sign in again.",
+    });
+  }
+}
 
 dotenv.config({
   path: path.join(__dirname, ".env"),
@@ -28,7 +72,7 @@ const app = express();
 app.use(
   cors({
     origin: "http://localhost:5173",
-  })
+  }),
 );
 
 app.use(express.json());
@@ -71,7 +115,7 @@ async function getAccessToken() {
         password: consumerSecret,
       },
       timeout: 15000,
-    }
+    },
   );
 
   if (!response.data.access_token) {
@@ -158,10 +202,7 @@ app.post("/api/mpesa/stkpush/test", async (req, res) => {
     if (
       !suppliedKey ||
       suppliedKey.length !== testKey.length ||
-      !crypto.timingSafeEqual(
-        Buffer.from(suppliedKey),
-        Buffer.from(testKey)
-      )
+      !crypto.timingSafeEqual(Buffer.from(suppliedKey), Buffer.from(testKey))
     ) {
       console.error("ERROR: Invalid test API key supplied.");
 
@@ -176,11 +217,7 @@ app.post("/api/mpesa/stkpush/test", async (req, res) => {
     // Validate amount
     const amount = Number(req.body.amount);
 
-    if (
-      !Number.isSafeInteger(amount) ||
-      amount < 1 ||
-      amount > 150000
-    ) {
+    if (!Number.isSafeInteger(amount) || amount < 1 || amount > 150000) {
       return res.status(400).json({
         success: false,
         message: "Enter a valid whole-number test amount.",
@@ -217,9 +254,9 @@ app.post("/api/mpesa/stkpush/test", async (req, res) => {
     // Generate timestamp and password
     const timestamp = generateTimestamp();
 
-    const password = Buffer.from(
-      `${shortcode}${passkey}${timestamp}`
-    ).toString("base64");
+    const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString(
+      "base64",
+    );
 
     // Prepare Safaricom STK request
     const stkPayload = {
@@ -246,7 +283,7 @@ app.post("/api/mpesa/stkpush/test", async (req, res) => {
           "Content-Type": "application/json",
         },
         timeout: 30000,
-      }
+      },
     );
 
     console.log("Safaricom STK Push response received.");
@@ -263,12 +300,8 @@ app.post("/api/mpesa/stkpush/test", async (req, res) => {
         CustomerMessage: response.data.CustomerMessage,
       },
     });
-
   } catch (error) {
-    console.error(
-      "STK Push error:",
-      error.response?.data || error.message
-    );
+    console.error("STK Push error:", error.response?.data || error.message);
 
     return res.status(400).json({
       success: false,
@@ -295,7 +328,13 @@ app.post("/api/mpesa/callback", (req, res) => {
     ResultDesc: "Callback received.",
   });
 });
-
+app.get("/api/auth/test", verifyFirebaseToken, (req, res) => {
+  return res.json({
+    success: true,
+    message: "Firebase authentication verified successfully.",
+    uid: req.user.uid,
+  });
+});
 // --------------------------------------------------
 // START SERVER
 // --------------------------------------------------

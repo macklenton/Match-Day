@@ -2,8 +2,15 @@
 const path = require("path");
 const dotenv = require("dotenv");
 
-const { initializeApp, getApps, getApp, cert } = require("firebase-admin/app");
+const {
+  initializeApp,
+  getApps,
+  getApp,
+  cert,
+} = require("firebase-admin/app");
+
 const { getFirestore } = require("firebase-admin/firestore");
+const { getAuth } = require("firebase-admin/auth");
 
 // Load backend environment variables
 dotenv.config({
@@ -30,7 +37,11 @@ const adminApp = getApps().length
 // Connect to Firestore
 const db = getFirestore(adminApp);
 
+// Connect to Firebase Authentication
+const adminAuth = getAuth(adminApp);
+
 module.exports = {
   adminApp,
   db,
+  adminAuth,
 };

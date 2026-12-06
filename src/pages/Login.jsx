@@ -1,4 +1,3 @@
-
 import React, { useState } from "react";
 
 import {
@@ -55,35 +54,26 @@ export default function Login({
 
   const friendlyError = (code) => {
     const errors = {
-      "auth/invalid-email":
-        "Please enter a valid email address.",
+      "auth/invalid-email": "Please enter a valid email address.",
 
-      "auth/invalid-credential":
-        "Incorrect email or password.",
+      "auth/invalid-credential": "Incorrect email or password.",
 
-      "auth/user-disabled":
-        "This account has been disabled.",
+      "auth/user-disabled": "This account has been disabled.",
 
-      "auth/too-many-requests":
-        "Too many attempts. Please try again later.",
+      "auth/too-many-requests": "Too many attempts. Please try again later.",
 
       "auth/network-request-failed":
         "Network error. Please check your internet connection.",
 
-      "auth/user-not-found":
-        "No account was found with these credentials.",
+      "auth/user-not-found": "No account was found with these credentials.",
 
-      "auth/wrong-password":
-        "Incorrect email or password.",
+      "auth/wrong-password": "Incorrect email or password.",
 
       "auth/operation-not-allowed":
         "Email and password login is currently unavailable.",
     };
 
-    return (
-      errors[code] ||
-      "Something went wrong. Please try again."
-    );
+    return errors[code] || "Something went wrong. Please try again.";
   };
 
   // --------------------------------------------------
@@ -140,9 +130,7 @@ export default function Login({
 
       await setPersistence(
         auth,
-        rememberMe
-          ? browserLocalPersistence
-          : browserSessionPersistence
+        rememberMe ? browserLocalPersistence : browserSessionPersistence,
       );
 
       // 2. Authenticate the user.
@@ -150,7 +138,7 @@ export default function Login({
       const userCredential = await signInWithEmailAndPassword(
         auth,
         trimmedEmail,
-        password
+        password,
       );
 
       const user = userCredential.user;
@@ -183,9 +171,7 @@ export default function Login({
       if (intendedDestination === "/checkout") {
         navigate("/checkout", {
           replace: true,
-          state: checkoutData
-            ? { ...checkoutData }
-            : undefined,
+          state: checkoutData ? { ...checkoutData } : undefined,
         });
 
         return;
@@ -193,16 +179,17 @@ export default function Login({
 
       // 7. Otherwise redirect according to permissions.
 
+      // 7. Redirect according to account permissions.
+
       if (isAdmin) {
         navigate("/admin/dashboard", {
           replace: true,
         });
       } else {
-        navigate("/customer/dashboard", {
+        navigate("/customer-dashboard", {
           replace: true,
         });
       }
-
     } catch (err) {
       console.error("Login error:", err);
 
@@ -210,7 +197,6 @@ export default function Login({
         type: "error",
         text: friendlyError(err.code),
       });
-
     } finally {
       setLoading(false);
     }
@@ -245,7 +231,6 @@ export default function Login({
         type: "success",
         text: "If an account exists for this email, a password reset email will be sent.",
       });
-
     } catch (err) {
       console.error("Password reset error:", err);
 
@@ -253,7 +238,6 @@ export default function Login({
         type: "error",
         text: friendlyError(err.code),
       });
-
     } finally {
       setForgotLoading(false);
     }
@@ -294,7 +278,6 @@ export default function Login({
         }
       }}
     >
-
       {/* NOTIFICATION BANNER */}
 
       {banner && (
@@ -307,15 +290,9 @@ export default function Login({
           }`}
         >
           {banner.type === "success" ? (
-            <CheckCircle
-              size={19}
-              className="shrink-0"
-            />
+            <CheckCircle size={19} className="shrink-0" />
           ) : (
-            <AlertCircle
-              size={19}
-              className="shrink-0"
-            />
+            <AlertCircle size={19} className="shrink-0" />
           )}
 
           <span>{banner.text}</span>
@@ -327,46 +304,30 @@ export default function Login({
       {/* ============================================= */}
 
       {view === "login" ? (
-
-        <form
-          onSubmit={handleLogin}
-          className="flex flex-col gap-6"
-          noValidate
-        >
-
+        <form onSubmit={handleLogin} className="flex flex-col gap-6" noValidate>
           {/* HEADING */}
 
           <div className="space-y-2">
-
             <span className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-[#C6F36B]">
               YOUR MATCHDAY STARTS HERE
             </span>
 
             <h2 className="font-display text-3xl font-extrabold uppercase tracking-tight text-white sm:text-4xl">
-              Welcome{" "}
-              <span className="text-[#C6F36B]">
-                Back.
-              </span>
+              Welcome <span className="text-[#C6F36B]">Back.</span>
             </h2>
 
             <p className="font-body text-[14px] leading-6 text-[#AAB3C2]">
               Log in to manage your bookings and get closer to the action.
             </p>
-
           </div>
 
           {/* LOGIN FIELDS */}
 
           <div className="flex flex-col gap-5">
-
             {/* EMAIL */}
 
             <div className="flex flex-col gap-2">
-
-              <label
-                htmlFor="login-email"
-                className={labelClass}
-              >
+              <label htmlFor="login-email" className={labelClass}>
                 Email Address
               </label>
 
@@ -387,9 +348,7 @@ export default function Login({
                 autoComplete="email"
                 aria-invalid={Boolean(fieldErrors.email)}
                 aria-describedby={
-                  fieldErrors.email
-                    ? "login-email-error"
-                    : undefined
+                  fieldErrors.email ? "login-email-error" : undefined
                 }
                 className={`${inputClass} ${
                   fieldErrors.email ? errorInputClass : ""
@@ -404,22 +363,16 @@ export default function Login({
                   {fieldErrors.email}
                 </span>
               )}
-
             </div>
 
             {/* PASSWORD */}
 
             <div className="flex flex-col gap-2">
-
-              <label
-                htmlFor="login-password"
-                className={labelClass}
-              >
+              <label htmlFor="login-password" className={labelClass}>
                 Password
               </label>
 
               <div className="relative">
-
                 <input
                   id="login-password"
                   type={showPassword ? "text" : "password"}
@@ -437,9 +390,7 @@ export default function Login({
                   autoComplete="current-password"
                   aria-invalid={Boolean(fieldErrors.password)}
                   aria-describedby={
-                    fieldErrors.password
-                      ? "login-password-error"
-                      : undefined
+                    fieldErrors.password ? "login-password-error" : undefined
                   }
                   className={`${inputClass} pr-12 ${
                     fieldErrors.password ? errorInputClass : ""
@@ -448,23 +399,12 @@ export default function Login({
 
                 <button
                   type="button"
-                  onClick={() =>
-                    setShowPassword((prev) => !prev)
-                  }
-                  aria-label={
-                    showPassword
-                      ? "Hide password"
-                      : "Show password"
-                  }
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
                   className="absolute right-3 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-[#9CA3AF] transition-colors hover:bg-white/5 hover:text-[#C6F36B] focus-visible:outline-2 focus-visible:outline-[#C6F36B]"
                 >
-                  {showPassword ? (
-                    <EyeOff size={19} />
-                  ) : (
-                    <Eye size={19} />
-                  )}
+                  {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
                 </button>
-
               </div>
 
               {fieldErrors.password && (
@@ -475,26 +415,20 @@ export default function Login({
                   {fieldErrors.password}
                 </span>
               )}
-
             </div>
 
             {/* REMEMBER ME / FORGOT PASSWORD */}
 
             <div className="flex flex-wrap items-center justify-between gap-3">
-
               <label className="inline-flex cursor-pointer items-center gap-2.5 font-body text-[13px] text-[#AAB3C2]">
-
                 <input
                   type="checkbox"
                   checked={rememberMe}
-                  onChange={(e) =>
-                    setRememberMe(e.target.checked)
-                  }
+                  onChange={(e) => setRememberMe(e.target.checked)}
                   className="h-4 w-4 cursor-pointer rounded border border-[#536078] bg-[#151C27] accent-[#C6F36B] focus:ring-2 focus:ring-[#C6F36B]/30"
                 />
 
                 <span>Remember me</span>
-
               </label>
 
               <button
@@ -509,9 +443,7 @@ export default function Login({
               >
                 Forgot password?
               </button>
-
             </div>
-
           </div>
 
           {/* LOGIN BUTTON */}
@@ -521,32 +453,20 @@ export default function Login({
             disabled={loading}
             className={primaryButtonClass}
           >
-
             {loading && (
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
             )}
 
-            <span>
-              {loading ? "Signing In..." : "Log In"}
-            </span>
+            <span>{loading ? "Signing In..." : "Log In"}</span>
 
-            {!loading && (
-              <ArrowRight
-                size={18}
-                strokeWidth={2}
-              />
-            )}
-
+            {!loading && <ArrowRight size={18} strokeWidth={2} />}
           </button>
 
           {/* REGISTER LINK */}
 
           <div className="border-t border-[#364156] pt-5">
-
             <p className="text-center font-body text-[13px] text-[#AAB3C2]">
-
               New to MATCHDAY?{" "}
-
               <button
                 type="button"
                 onClick={handleSwitchToRegister}
@@ -554,15 +474,10 @@ export default function Login({
               >
                 Create an account
               </button>
-
             </p>
-
           </div>
-
         </form>
-
       ) : (
-
         /* ============================================= */
         /* FORGOT PASSWORD FORM */
         /* ============================================= */
@@ -572,36 +487,27 @@ export default function Login({
           className="flex flex-col gap-6"
           noValidate
         >
-
           {/* HEADING */}
 
           <div className="space-y-2">
-
             <span className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-[#C6F36B]">
               ACCOUNT RECOVERY
             </span>
 
             <h2 className="font-display text-3xl font-extrabold uppercase tracking-tight text-white sm:text-4xl">
-              Reset Your{" "}
-              <span className="text-[#C6F36B]">
-                Password.
-              </span>
+              Reset Your <span className="text-[#C6F36B]">Password.</span>
             </h2>
 
             <p className="font-body text-[14px] leading-6 text-[#AAB3C2]">
-              Enter your registered email address and we'll send you a secure password reset link.
+              Enter your registered email address and we'll send you a secure
+              password reset link.
             </p>
-
           </div>
 
           {/* EMAIL FIELD */}
 
           <div className="flex flex-col gap-2">
-
-            <label
-              htmlFor="forgot-email"
-              className={labelClass}
-            >
+            <label htmlFor="forgot-email" className={labelClass}>
               Email Address
             </label>
 
@@ -622,14 +528,10 @@ export default function Login({
               autoComplete="email"
               aria-invalid={Boolean(fieldErrors.forgotEmail)}
               aria-describedby={
-                fieldErrors.forgotEmail
-                  ? "forgot-email-error"
-                  : undefined
+                fieldErrors.forgotEmail ? "forgot-email-error" : undefined
               }
               className={`${inputClass} ${
-                fieldErrors.forgotEmail
-                  ? errorInputClass
-                  : ""
+                fieldErrors.forgotEmail ? errorInputClass : ""
               }`}
             />
 
@@ -641,7 +543,6 @@ export default function Login({
                 {fieldErrors.forgotEmail}
               </span>
             )}
-
           </div>
 
           {/* RESET BUTTON */}
@@ -651,21 +552,13 @@ export default function Login({
             disabled={forgotLoading}
             className={primaryButtonClass}
           >
-
             {forgotLoading && (
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
             )}
 
-            <span>
-              {forgotLoading
-                ? "Sending Link..."
-                : "Send Reset Link"}
-            </span>
+            <span>{forgotLoading ? "Sending Link..." : "Send Reset Link"}</span>
 
-            {!forgotLoading && (
-              <Mail size={18} />
-            )}
-
+            {!forgotLoading && <Mail size={18} />}
           </button>
 
           {/* BACK TO LOGIN */}
@@ -679,17 +572,11 @@ export default function Login({
             }}
             className="inline-flex items-center justify-center gap-2 font-body text-[13px] font-semibold text-[#AAB3C2] transition-colors hover:text-[#C6F36B]"
           >
-
             <ArrowLeft size={17} />
-
             Back to Login
-
           </button>
-
         </form>
-
       )}
-
     </MatchdayAuthShell>
   );
 }

@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { auth } from "../assets/firebase/firebase";
@@ -27,8 +26,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const stadiumName =
-    selectedStadium?.name || "No stadium selected";
+  const stadiumName = selectedStadium?.name || "No stadium selected";
 
   // --------------------------------------------------
   // LOAD STADIUM CONFIGURATION FROM FIRESTORE
@@ -54,28 +52,24 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
         const stadiums = await getStadiums();
 
         const firestoreStadium = stadiums.find(
-          (stadium) => stadium.id === selectedStadium.id
+          (stadium) => stadium.id === selectedStadium.id,
         );
 
         if (!firestoreStadium) {
           throw new Error(
-            `Stadium "${selectedStadium.id}" was not found in Firestore.`
+            `Stadium "${selectedStadium.id}" was not found in Firestore.`,
           );
         }
 
         if (!firestoreStadium.stands?.length) {
-          throw new Error(
-            "The stadium has no seating stands configured."
-          );
+          throw new Error("The stadium has no seating stands configured.");
         }
 
         if (
           !firestoreStadium.seatLayout?.rows?.length ||
           !firestoreStadium.seatLayout?.seatsPerRow
         ) {
-          throw new Error(
-            "The stadium seating layout is incomplete."
-          );
+          throw new Error("The stadium seating layout is incomplete.");
         }
 
         if (active) {
@@ -118,16 +112,12 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
 
   const rows = stadiumConfig?.seatLayout?.rows || [];
 
-  const seatsPerRow =
-    stadiumConfig?.seatLayout?.seatsPerRow || 0;
+  const seatsPerRow = stadiumConfig?.seatLayout?.seatsPerRow || 0;
 
-  const currentStand = stands.find(
-    (stand) => stand.id === selectedStand
-  );
+  const currentStand = stands.find((stand) => stand.id === selectedStand);
 
   // Support either priceKES or price in existing documents.
-  const getStandPrice = (stand) =>
-    Number(stand?.priceKES ?? stand?.price ?? 0);
+  const getStandPrice = (stand) => Number(stand?.priceKES ?? stand?.price ?? 0);
 
   // --------------------------------------------------
   // FORMAT PRICE
@@ -180,9 +170,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
 
     setSelectedSeats((previousSeats) => {
       if (previousSeats.includes(seatId)) {
-        return previousSeats.filter(
-          (seat) => seat !== seatId
-        );
+        return previousSeats.filter((seat) => seat !== seatId);
       }
 
       return [...previousSeats, seatId];
@@ -193,8 +181,8 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   // SELECTED SEATS IN CURRENT STAND
   // --------------------------------------------------
 
-  const selectedSeatsForStand = selectedSeats.filter(
-    (seat) => seat.startsWith(`${selectedStand}-`)
+  const selectedSeatsForStand = selectedSeats.filter((seat) =>
+    seat.startsWith(`${selectedStand}-`),
   );
 
   // --------------------------------------------------
@@ -204,9 +192,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   const totalPrice = selectedSeats.reduce((total, seat) => {
     const standId = seat.split("-")[0];
 
-    const stand = stands.find(
-      (item) => item.id === standId
-    );
+    const stand = stands.find((item) => item.id === standId);
 
     return total + getStandPrice(stand);
   }, 0);
@@ -218,9 +204,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   const selectedSeatDetails = selectedSeats.map((seat) => {
     const [standId, seatNumber] = seat.split("-");
 
-    const stand = stands.find(
-      (item) => item.id === standId
-    );
+    const stand = stands.find((item) => item.id === standId);
 
     return {
       standId,
@@ -234,6 +218,13 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   // --------------------------------------------------
   // CONTINUE TO CHECKOUT
   // --------------------------------------------------
+  console.log("MATCHDAY CHECKOUT DIAGNOSTIC", {
+    user: auth.currentUser?.uid || "NOT LOGGED IN",
+    selectedSeats: selectedSeats.length,
+    matchId: selectedMatch?.id || "MISSING",
+    stadiumId: selectedStadium?.id || "MISSING",
+    stadiumConfigId: stadiumConfig?.id || "NOT LOADED",
+  });
 
   const handleContinueToCheckout = () => {
     if (
@@ -294,9 +285,8 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           </h2>
 
           <p className="mx-auto mt-4 max-w-lg text-sm leading-7 text-gray-400">
-            Select Nyayo, Kasarani or Talanta from the stadium
-            showcase above. Your selected stadium's seating
-            section will appear here.
+            Select Nyayo, Kasarani or Talanta from the stadium showcase above.
+            Your selected stadium's seating section will appear here.
           </p>
 
           <p className="mt-6 text-xs font-semibold uppercase tracking-widest text-[#C6F36B]">
@@ -320,9 +310,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             className="mx-auto mb-4 animate-pulse text-[#C6F36B]"
           />
 
-          <h2 className="text-xl font-bold">
-            Loading Stadium Seating
-          </h2>
+          <h2 className="text-xl font-bold">Loading Stadium Seating</h2>
 
           <p className="mt-3 text-sm text-gray-400">
             Retrieving the seating configuration for {stadiumName}.
@@ -340,18 +328,11 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
     return (
       <section className="bg-[#090B10] px-5 py-20 text-center text-white">
         <div className="mx-auto max-w-3xl rounded-2xl border border-red-500/20 bg-[#11151D] p-12">
-          <Armchair
-            size={32}
-            className="mx-auto mb-4 text-red-400"
-          />
+          <Armchair size={32} className="mx-auto mb-4 text-red-400" />
 
-          <h2 className="text-xl font-bold">
-            Unable to Load Stadium
-          </h2>
+          <h2 className="text-xl font-bold">Unable to Load Stadium</h2>
 
-          <p className="mt-3 text-sm text-gray-400">
-            {error}
-          </p>
+          <p className="mt-3 text-sm text-gray-400">{error}</p>
         </div>
       </section>
     );
@@ -370,9 +351,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   // --------------------------------------------------
 
   const renderStandButton = (standId) => {
-    const stand = stands.find(
-      (item) => item.id === standId
-    );
+    const stand = stands.find((item) => item.id === standId);
 
     if (!stand) return null;
 
@@ -390,13 +369,9 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             : "border-white/10 bg-[#181E29] text-white hover:border-[#C6F36B]"
         }`}
       >
-        <span className="text-xs font-bold sm:text-sm">
-          {stand.name}
-        </span>
+        <span className="text-xs font-bold sm:text-sm">{stand.name}</span>
 
-        <span className="mt-2 text-[10px]">
-          {stand.category}
-        </span>
+        <span className="mt-2 text-[10px]">{stand.category}</span>
 
         <span className="mt-2 text-[10px]">
           {formatPrice(getStandPrice(stand))}
@@ -422,8 +397,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
         </p>
 
         <h2 className="text-3xl font-black sm:text-4xl">
-          Select Your{" "}
-          <span className="text-[#C6F36B]">Seats.</span>
+          Select Your <span className="text-[#C6F36B]">Seats.</span>
         </h2>
 
         <p className="mt-3 flex items-center gap-2 text-sm text-gray-400">
@@ -434,13 +408,9 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
         <div className="mt-5 inline-flex flex-wrap items-center gap-2 rounded-lg border border-[#C6F36B]/20 bg-[#C6F36B]/10 px-4 py-3 text-sm">
           <Check size={16} className="text-[#C6F36B]" />
 
-          <span className="text-gray-300">
-            Selected stadium:
-          </span>
+          <span className="text-gray-300">Selected stadium:</span>
 
-          <span className="font-bold text-[#C6F36B]">
-            {stadiumName}
-          </span>
+          <span className="font-bold text-[#C6F36B]">{stadiumName}</span>
         </div>
 
         {/* SELECTED MATCH */}
@@ -454,31 +424,22 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             <h3 className="text-xl font-black sm:text-2xl">
               {selectedMatch.homeTeam}
 
-              <span className="mx-2 text-[#C6F36B]">
-                VS
-              </span>
+              <span className="mx-2 text-[#C6F36B]">VS</span>
 
               {selectedMatch.awayTeam}
             </h3>
 
             <div className="mt-5 flex flex-wrap gap-5">
               <div className="flex items-center gap-2 text-sm text-gray-400">
-                <CalendarDays
-                  size={17}
-                  className="text-[#C6F36B]"
-                />
+                <CalendarDays size={17} className="text-[#C6F36B]" />
 
                 {formatMatchDate(selectedMatch.date)}
               </div>
 
               <div className="flex items-center gap-2 text-sm text-gray-400">
-                <Clock
-                  size={17}
-                  className="text-[#C6F36B]"
-                />
+                <Clock size={17} className="text-[#C6F36B]" />
 
-                {selectedMatch.time &&
-                selectedMatch.time !== "TBD"
+                {selectedMatch.time && selectedMatch.time !== "TBD"
                   ? selectedMatch.time
                   : "Time TBC"}
               </div>
@@ -494,14 +455,11 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
       {/* MAIN CONTENT */}
 
       <div className="mx-auto grid max-w-7xl gap-8 lg:grid-cols-[1fr_320px]">
-
         {/* SEATING AREA */}
 
         <div className="min-w-0 rounded-2xl border border-white/10 bg-[#11151D] p-4 sm:p-7">
           <div className="mb-7 flex flex-wrap items-center justify-between gap-4">
-            <h3 className="text-xl font-bold">
-              Stadium Seating Map
-            </h3>
+            <h3 className="text-xl font-bold">Stadium Seating Map</h3>
 
             <span className="rounded-full bg-white/5 px-3 py-2 text-xs text-gray-400">
               Select your preferred seats
@@ -511,17 +469,13 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           {/* STADIUM LAYOUT */}
 
           <div className="rounded-xl border border-white/10 bg-[#090B10] p-3 sm:p-6">
-
             {/* NORTH STAND */}
 
-            <div className="mb-5 text-center">
-              {renderStandButton("north")}
-            </div>
+            <div className="mb-5 text-center">{renderStandButton("north")}</div>
 
             {/* WEST, PITCH AND EAST */}
 
             <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 sm:gap-5">
-
               {renderStandButton("west")}
 
               {/* FOOTBALL PITCH */}
@@ -543,14 +497,11 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
               </div>
 
               {renderStandButton("east")}
-
             </div>
 
             {/* SOUTH STAND */}
 
-            <div className="mt-5 text-center">
-              {renderStandButton("south")}
-            </div>
+            <div className="mt-5 text-center">{renderStandButton("south")}</div>
           </div>
 
           {/* SEAT GRID */}
@@ -560,9 +511,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
               <>
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-lg font-bold">
-                      {currentStand.name}
-                    </h3>
+                    <h3 className="text-lg font-bold">{currentStand.name}</h3>
 
                     <p className="mt-1 text-sm text-gray-400">
                       {currentStand.category} seating ·{" "}
@@ -586,41 +535,35 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                           {row}
                         </span>
 
-                        {Array.from(
-                          { length: seatsPerRow },
-                          (_, index) => {
-                            const seatNumber = `${row}${index + 1}`;
+                        {Array.from({ length: seatsPerRow }, (_, index) => {
+                          const seatNumber = `${row}${index + 1}`;
 
-                            const seatId = `${selectedStand}-${seatNumber}`;
+                          const seatId = `${selectedStand}-${seatNumber}`;
 
-                            const isSelected =
-                              selectedSeats.includes(seatId);
+                          const isSelected = selectedSeats.includes(seatId);
 
-                            return (
-                              <button
-                                key={seatNumber}
-                                type="button"
-                                onClick={() =>
-                                  handleSeatClick(seatNumber)
-                                }
-                                title={`Seat ${seatNumber} - ${
-                                  isSelected ? "Selected" : "Available"
-                                }`}
-                                aria-label={`Seat ${seatNumber}, ${
-                                  isSelected ? "selected" : "available"
-                                }`}
-                                aria-pressed={isSelected}
-                                className={`h-7 w-7 rounded-t-lg rounded-b-sm text-[9px] font-bold transition sm:h-8 sm:w-8 sm:text-[10px] ${
-                                  isSelected
-                                    ? "bg-[#60A5FA] text-white ring-2 ring-white"
-                                    : "bg-[#C6F36B] text-[#090B10] hover:scale-110 hover:bg-white"
-                                }`}
-                              >
-                                {index + 1}
-                              </button>
-                            );
-                          }
-                        )}
+                          return (
+                            <button
+                              key={seatNumber}
+                              type="button"
+                              onClick={() => handleSeatClick(seatNumber)}
+                              title={`Seat ${seatNumber} - ${
+                                isSelected ? "Selected" : "Available"
+                              }`}
+                              aria-label={`Seat ${seatNumber}, ${
+                                isSelected ? "selected" : "available"
+                              }`}
+                              aria-pressed={isSelected}
+                              className={`h-7 w-7 rounded-t-lg rounded-b-sm text-[9px] font-bold transition sm:h-8 sm:w-8 sm:text-[10px] ${
+                                isSelected
+                                  ? "bg-[#60A5FA] text-white ring-2 ring-white"
+                                  : "bg-[#C6F36B] text-[#090B10] hover:scale-110 hover:bg-white"
+                              }`}
+                            >
+                              {index + 1}
+                            </button>
+                          );
+                        })}
                       </div>
                     ))}
 
@@ -642,42 +585,33 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           <div className="mt-7 flex flex-wrap gap-x-6 gap-y-3 border-t border-white/10 pt-6">
             <div className="flex items-center gap-2">
               <span className="h-3 w-3 rounded-sm bg-[#C6F36B]" />
-              <span className="text-xs text-gray-400">
-                Available
-              </span>
+              <span className="text-xs text-gray-400">Available</span>
             </div>
 
             <div className="flex items-center gap-2">
               <span className="h-3 w-3 rounded-sm bg-[#60A5FA]" />
-              <span className="text-xs text-gray-400">
-                Selected
-              </span>
+              <span className="text-xs text-gray-400">Selected</span>
             </div>
           </div>
 
           <p className="mt-4 text-xs leading-6 text-gray-500">
-            Seat availability is currently a demonstration.
-            Selecting a seat does not reserve or hold it.
+            Seat availability is currently a demonstration. Selecting a seat
+            does not reserve or hold it.
           </p>
         </div>
 
         {/* BOOKING SUMMARY */}
 
         <aside className="h-fit rounded-2xl border border-white/10 bg-[#11151D] p-6 lg:sticky lg:top-24">
-
           <div className="mb-6 flex items-center gap-3">
             <div className="rounded-lg bg-[#C6F36B]/10 p-3 text-[#C6F36B]">
               <Ticket size={22} />
             </div>
 
             <div>
-              <h2 className="font-bold">
-                Booking Summary
-              </h2>
+              <h2 className="font-bold">Booking Summary</h2>
 
-              <p className="text-xs text-gray-400">
-                Your selected seats
-              </p>
+              <p className="text-xs text-gray-400">Your selected seats</p>
             </div>
           </div>
 
@@ -686,13 +620,10 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           <div className="space-y-4 border-b border-white/10 pb-5">
             {selectedMatch && (
               <div>
-                <p className="text-xs text-gray-500">
-                  MATCH
-                </p>
+                <p className="text-xs text-gray-500">MATCH</p>
 
                 <p className="mt-1 text-sm font-bold text-white">
-                  {selectedMatch.homeTeam} vs{" "}
-                  {selectedMatch.awayTeam}
+                  {selectedMatch.homeTeam} vs {selectedMatch.awayTeam}
                 </p>
 
                 <p className="mt-1 text-xs text-gray-400">
@@ -702,23 +633,15 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             )}
 
             <div className="flex justify-between gap-3 text-sm">
-              <span className="text-gray-400">
-                Stadium
-              </span>
+              <span className="text-gray-400">Stadium</span>
 
-              <span className="text-right font-semibold">
-                {stadiumName}
-              </span>
+              <span className="text-right font-semibold">{stadiumName}</span>
             </div>
 
             <div className="flex justify-between text-sm">
-              <span className="text-gray-400">
-                Selected seats
-              </span>
+              <span className="text-gray-400">Selected seats</span>
 
-              <span className="font-semibold">
-                {selectedSeats.length}
-              </span>
+              <span className="font-semibold">{selectedSeats.length}</span>
             </div>
           </div>
 
@@ -732,9 +655,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             {selectedSeats.length === 0 ? (
               <div className="rounded-lg bg-[#090B10] p-4 text-sm text-gray-500">
                 <Armchair size={20} className="mb-2" />
-
-                No seats selected yet. Choose an available
-                seat from the map.
+                No seats selected yet. Choose an available seat from the map.
               </div>
             ) : (
               <div className="space-y-3">
@@ -748,9 +669,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                         {seat.standName} · {seat.seatNumber}
                       </p>
 
-                      <p className="text-xs text-gray-500">
-                        {seat.category}
-                      </p>
+                      <p className="text-xs text-gray-500">{seat.category}</p>
                     </div>
 
                     <span className="text-gray-400">
@@ -766,9 +685,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
 
           <div className="border-t border-white/10 pt-5">
             <div className="mb-5 flex items-center justify-between">
-              <span className="text-sm text-gray-400">
-                Total Amount
-              </span>
+              <span className="text-sm text-gray-400">Total Amount</span>
 
               <span className="text-xl font-black text-[#C6F36B]">
                 {formatPrice(totalPrice)}

@@ -1,28 +1,64 @@
 
-import { useState } from "react";
-import { Link, NavLink } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, NavLink, useNavigate } from "react-router-dom";
+
+import { onAuthStateChanged, signOut } from "firebase/auth";
+import { auth } from "../firebase/firebase";
 
 import {
-  Trophy,
   Menu,
   X,
   Ticket,
-  ChevronDown,
+  LogOut,
+  UserRound,
 } from "lucide-react";
 
 function Navbar() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const navigate = useNavigate();
+
+  // Monitor Firebase authentication state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCurrentUser(user);
+      setAuthLoading(false);
+    });
+
+    return () => unsubscribe();
+  }, []);
 
   const navLinks = [
     { name: "Home", path: "/" },
     { name: "Explore Matches", path: "/explore-matches" },
     { name: "Stadiums", path: "/stadiums" },
     { name: "About Us", path: "/about" },
-    {name: "Contact", path: "/contact"}
+    { name: "Contact", path: "/contact" },
   ];
 
   const closeMobileMenu = () => {
     setMobileMenuOpen(false);
+  };
+
+  // Handle Firebase logout
+  const handleLogout = async () => {
+    try {
+      setLoggingOut(true);
+
+      await signOut(auth);
+
+      setMobileMenuOpen(false);
+      navigate("/", { replace: true });
+
+    } catch (error) {
+      console.error("Logout failed:", error);
+      alert("Unable to log out. Please try again.");
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -36,13 +72,10 @@ function Navbar() {
           onClick={closeMobileMenu}
           className="group flex shrink-0 items-center gap-2"
         >
-          
           <div>
             <h1 className="text-2xl font-black tracking-tight">
               MATCH<span className="text-[#C6F36B]">DAY</span>
             </h1>
-
-            
           </div>
         </Link>
 
@@ -76,12 +109,37 @@ function Navbar() {
 
         {/* DESKTOP ACTIONS */}
         <div className="hidden items-center gap-4 lg:flex">
-          <Link
-            to="/login"
-            className="text-sm font-semibold text-gray-300 transition hover:text-[#C6F36B]"
-          >
-            Login
-          </Link>
+
+          {!authLoading && (
+            currentUser ? (
+              <>
+                <Link
+                  to="/customer-dashboard"
+                  className="flex items-center gap-2 text-sm font-semibold text-gray-300 transition hover:text-[#C6F36B]"
+                >
+                  <UserRound size={17} />
+                  My Account
+                </Link>
+
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  disabled={loggingOut}
+                  className="flex items-center gap-2 rounded-lg border border-white/10 px-4 py-3 text-sm font-semibold text-gray-300 transition hover:border-red-500 hover:text-red-400 disabled:opacity-50"
+                >
+                  <LogOut size={17} />
+                  {loggingOut ? "Logging out..." : "Logout"}
+                </button>
+              </>
+            ) : (
+              <Link
+                to="/login"
+                className="text-sm font-semibold text-gray-300 transition hover:text-[#C6F36B]"
+              >
+                Login
+              </Link>
+            )
+          )}
 
           <Link
             to="/explore-matches"
@@ -96,7 +154,11 @@ function Navbar() {
         <button
           type="button"
           onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-          aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+          aria-label={
+            mobileMenuOpen
+              ? "Close navigation menu"
+              : "Open navigation menu"
+          }
           aria-expanded={mobileMenuOpen}
           className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 text-white transition hover:border-[#C6F36B] hover:text-[#C6F36B] lg:hidden"
         >
@@ -132,13 +194,38 @@ function Navbar() {
 
           <div className="mt-5 flex flex-col gap-3 border-t border-white/10 pt-5">
 
-            <Link
-              to="/login"
-              onClick={closeMobileMenu}
-              className="rounded-lg border border-white/10 px-4 py-3 text-center text-sm font-semibold text-gray-300 transition hover:border-[#C6F36B] hover:text-[#C6F36B]"
-            >
-              Login
-            </Link>
+            {!authLoading && (
+              currentUser ? (
+                <>
+                  <Link
+                    to="/customer-dashboard"
+                    onClick={closeMobileMenu}
+                    className="flex items-center justify-center gap-2 rounded-lg border border-white/10 px-4 py-3 text-sm font-semibold text-gray-300 transition hover:border-[#C6F36B] hover:text-[#C6F36B]"
+                  >
+                    <UserRound size={17} />
+                    My Account
+                  </Link>
+
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    disabled={loggingOut}
+                    className="flex items-center justify-center gap-2 rounded-lg border border-white/10 px-4 py-3 text-sm font-semibold text-gray-300 transition hover:border-red-500 hover:text-red-400 disabled:opacity-50"
+                  >
+                    <LogOut size={17} />
+                    {loggingOut ? "Logging out..." : "Logout"}
+                  </button>
+                </>
+              ) : (
+                <Link
+                  to="/login"
+                  onClick={closeMobileMenu}
+                  className="rounded-lg border border-white/10 px-4 py-3 text-center text-sm font-semibold text-gray-300 transition hover:border-[#C6F36B] hover:text-[#C6F36B]"
+                >
+                  Login
+                </Link>
+              )
+            )}
 
             <Link
               to="/explore-matches"
