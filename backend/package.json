@@ -1,15 +1,19 @@
 {
   "name": "backend",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "description": "MATCHDAY football ticketing backend",
+  "main": "server.js",
   "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "check": "node --check server.js",
+    "test:admin": "node test-admin-access.mjs && node test-admin-claim.mjs",
+    "test:payments": "node test-admin-payment-verification.mjs",
+    "test:bookings": "node test-booking-validation.mjs && node test-booking-success.mjs",
+    "test:concurrency": "node test-booking-concurrency.mjs",
+    "test:seats": "node test-seat-lock-ownership.mjs",
+    "test:customer": "node test-customer-auth.mjs && node test-customer-payment-access.mjs"
+  },
   "dependencies": {
     "axios": "^1.22.0",
     "cors": "^2.8.6",
