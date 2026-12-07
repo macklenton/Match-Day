@@ -1346,17 +1346,17 @@ app.get(
 
           booking: booking
             ? {
-                customerName: booking.customerName || null,
-                fullName: booking.fullName || null,
-                customerEmail: booking.customerEmail || null,
-                match: booking.match || null,
-                matchName: booking.matchName || null,
-                stadium: booking.stadium || null,
-                seatIds: booking.seatIds || [],
-                seats: booking.seats || [],
-                totalAmount: booking.totalAmount ?? null,
-                status: booking.status || null,
-              }
+              customerName: booking.customerName || null,
+              fullName: booking.fullName || null,
+              customerEmail: booking.customerEmail || null,
+              match: booking.match || null,
+              matchName: booking.matchName || null,
+              stadium: booking.stadium || null,
+              seatIds: booking.seatIds || [],
+              seats: booking.seats || [],
+              totalAmount: booking.totalAmount ?? null,
+              status: booking.status || null,
+            }
             : null,
         });
       }
@@ -1668,7 +1668,7 @@ app.post(
 
           if (
             safaricomVerification.receiptNumber !==
-              payment.mpesaReceiptNumber ||
+            payment.mpesaReceiptNumber ||
             safaricomVerification.amount !== payment.amount ||
             safaricomVerification.amount !== payment.transactionAmount
           ) {
@@ -1745,6 +1745,32 @@ app.post(
         // --------------------------------------------------
 
         if (decision === "reject") {
+          // Validate every lock before changing anything.
+          for (let index = 0; index < lockSnapshots.length; index++) {
+            const lockSnap = lockSnapshots[index];
+
+            if (!lockSnap.exists) {
+              throw new Error(
+                "A seat lock is missing. Manual investigation is required before rejection.",
+              );
+            }
+
+            const lock = lockSnap.data();
+
+            if (
+              lock.bookingId !== bookingId ||
+              lock.customerId !== booking.customerId ||
+              lock.matchId !== booking.matchId ||
+              lock.seatId !== booking.seatIds[index] ||
+              lock.status !== "payment_pending"
+            ) {
+              throw new Error(
+                "A seat lock has inconsistent ownership or status. Manual investigation is required.",
+              );
+            }
+          }
+
+          // All locks are verified. Now perform rejection.
           transaction.update(paymentRef, {
             status: "rejected",
             verifiedBy: req.user.uid,
@@ -1758,19 +1784,10 @@ app.post(
             updatedAt: FieldValue.serverTimestamp(),
           });
 
-          // Release only locks owned by this booking.
-          // Never release another customer's or a sold seat.
-          lockSnapshots.forEach((lockSnap, index) => {
-            if (!lockSnap.exists) {
-              return;
-            }
-
-            const lock = lockSnap.data();
-
-            if (lock.bookingId === bookingId && lock.status !== "sold") {
-              transaction.delete(lockRefs[index]);
-            }
-          });
+          // Delete only the verified locks belonging to this booking.
+          for (const lockRef of lockRefs) {
+            transaction.delete(lockRef);
+          }
 
           return {
             decision: "rejected",
@@ -1815,7 +1832,9 @@ app.post(
         // 8. VALIDATE ALL SEAT LOCKS
         // --------------------------------------------------
 
-        for (const lockSnap of lockSnapshots) {
+        for (let index = 0; index < lockSnapshots.length; index++) {
+          const lockSnap = lockSnapshots[index];
+
           if (!lockSnap.exists) {
             throw new Error(
               "A reserved seat lock is missing. Manual investigation is required.",
@@ -1826,146 +1845,150 @@ app.post(
 
           if (
             lock.bookingId !== bookingId ||
+            lock.customerId !== booking.customerId ||
+            lock.matchId !== booking.matchId ||
+            lock.seatId !== booking.seatIds[index] ||
             lock.status !== "payment_pending"
           ) {
             throw new Error(
-              "A reserved seat is no longer valid. Manual investigation is required.",
+              "A seat lock has inconsistent ownership or status. Manual investigation is required.",
             );
           }
         }
 
+        
         // --------------------------------------------------
         // 9. PREPARE TICKET REFERENCES
         // --------------------------------------------------
 
         const ticketRefs = booking.seats.map((seat, index) =>
-          db.collection(TICKETS).doc(`${bookingId}_${index + 1}`),
+        db.collection(TICKETS).doc(`${bookingId}_${index + 1}`),
+      );
+
+      const ticketSnapshots = [];
+
+      // READ ALL TICKETS BEFORE ANY WRITES.
+      for (const ticketRef of ticketRefs) {
+        ticketSnapshots.push(await transaction.get(ticketRef));
+      }
+
+      if (ticketSnapshots.some((snap) => snap.exists)) {
+        throw new Error(
+          "Ticket records already exist. Manual investigation is required.",
         );
+      }
 
-        const ticketSnapshots = [];
+      // --------------------------------------------------
+      // 10. VALIDATE EACH SEAT AND ITS PRICE
+      // --------------------------------------------------
 
-        // READ ALL TICKETS BEFORE ANY WRITES.
-        for (const ticketRef of ticketRefs) {
-          ticketSnapshots.push(await transaction.get(ticketRef));
-        }
+      for (let index = 0; index < booking.seats.length; index++) {
+        const seat = booking.seats[index];
 
-        if (ticketSnapshots.some((snap) => snap.exists)) {
+        if (
+          !seat ||
+          seat.seatId !== booking.seatIds[index] ||
+          !Number.isSafeInteger(seat.price) ||
+          seat.price <= 0
+        ) {
           throw new Error(
-            "Ticket records already exist. Manual investigation is required.",
+            "Booking contains invalid seat or pricing information.",
           );
         }
+      }
 
-        // --------------------------------------------------
-        // 10. VALIDATE EACH SEAT AND ITS PRICE
-        // --------------------------------------------------
+      const ticketTotal = booking.seats.reduce(
+        (total, seat) => total + seat.price,
+        0,
+      );
 
-        for (let index = 0; index < booking.seats.length; index++) {
-          const seat = booking.seats[index];
+      if (ticketTotal !== booking.totalAmount) {
+        throw new Error("Ticket prices do not match the booking total.");
+      }
 
-          if (
-            !seat ||
-            seat.seatId !== booking.seatIds[index] ||
-            !Number.isSafeInteger(seat.price) ||
-            seat.price <= 0
-          ) {
-            throw new Error(
-              "Booking contains invalid seat or pricing information.",
-            );
-          }
-        }
+      // --------------------------------------------------
+      // 11. APPROVE PAYMENT
+      // ALL TRANSACTION READS ARE NOW COMPLETE.
+      // --------------------------------------------------
 
-        const ticketTotal = booking.seats.reduce(
-          (total, seat) => total + seat.price,
-          0,
-        );
+      transaction.update(paymentRef, {
+        status: "verified",
+        verifiedBy: req.user.uid,
+        verifiedAt: FieldValue.serverTimestamp(),
+        verificationNote: verificationNote.trim(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
 
-        if (ticketTotal !== booking.totalAmount) {
-          throw new Error("Ticket prices do not match the booking total.");
-        }
+      transaction.update(bookingRef, {
+        status: "confirmed",
+        confirmedAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      });
 
-        // --------------------------------------------------
-        // 11. APPROVE PAYMENT
-        // ALL TRANSACTION READS ARE NOW COMPLETE.
-        // --------------------------------------------------
+      // --------------------------------------------------
+      // 12. CREATE CUSTOMER TICKETS
+      // --------------------------------------------------
 
-        transaction.update(paymentRef, {
-          status: "verified",
-          verifiedBy: req.user.uid,
-          verifiedAt: FieldValue.serverTimestamp(),
-          verificationNote: verificationNote.trim(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-
-        transaction.update(bookingRef, {
-          status: "confirmed",
-          confirmedAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-
-        // --------------------------------------------------
-        // 12. CREATE CUSTOMER TICKETS
-        // --------------------------------------------------
-
-        booking.seats.forEach((seat, index) => {
-          transaction.set(ticketRefs[index], {
-            ticketId: ticketRefs[index].id,
-            bookingId,
-            customerId: booking.customerId,
-            matchId: booking.matchId,
-            stadiumId: booking.stadiumId,
-            match: booking.match,
-            stadium: booking.stadium,
-            seat,
-            seatId: seat.seatId,
-            amount: seat.price,
-            currency: "KES",
-            status: "valid",
-            createdAt: FieldValue.serverTimestamp(),
-          });
-        });
-
-        // --------------------------------------------------
-        // 13. MARK SEATS AS PERMANENTLY SOLD
-        // --------------------------------------------------
-
-        lockRefs.forEach((lockRef, index) => {
-          transaction.set(lockRef, {
-            matchId: booking.matchId,
-            seatId: booking.seatIds[index],
-            bookingId,
-            customerId: booking.customerId,
-            status: "sold",
-            soldAt: FieldValue.serverTimestamp(),
-            expiresAt: null,
-          });
-        });
-
-        return {
-          decision: "approved",
+      booking.seats.forEach((seat, index) => {
+        transaction.set(ticketRefs[index], {
+          ticketId: ticketRefs[index].id,
           bookingId,
-          ticketCount: booking.seats.length,
-        };
+          customerId: booking.customerId,
+          matchId: booking.matchId,
+          stadiumId: booking.stadiumId,
+          match: booking.match,
+          stadium: booking.stadium,
+          seat,
+          seatId: seat.seatId,
+          amount: seat.price,
+          currency: "KES",
+          status: "valid",
+          createdAt: FieldValue.serverTimestamp(),
+        });
       });
 
       // --------------------------------------------------
-      // 14. RETURN RESULT
+      // 13. MARK SEATS AS PERMANENTLY SOLD
       // --------------------------------------------------
 
-      return res.json({
-        success: true,
-        message: result.alreadyVerified
-          ? "Payment was already verified."
-          : `Payment ${result.decision} successfully.`,
-        ...result,
+      lockRefs.forEach((lockRef, index) => {
+        transaction.set(lockRef, {
+          matchId: booking.matchId,
+          seatId: booking.seatIds[index],
+          bookingId,
+          customerId: booking.customerId,
+          status: "sold",
+          soldAt: FieldValue.serverTimestamp(),
+          expiresAt: null,
+        });
       });
+
+      return {
+        decision: "approved",
+        bookingId,
+        ticketCount: booking.seats.length,
+      };
+    });
+
+// --------------------------------------------------
+// 14. RETURN RESULT
+// --------------------------------------------------
+
+return res.json({
+  success: true,
+  message: result.alreadyVerified
+    ? "Payment was already verified."
+    : `Payment ${result.decision} successfully.`,
+  ...result,
+});
     } catch (error) {
-      console.error("Admin verification error:", error.message);
+  console.error("Admin verification error:", error.message);
 
-      return res.status(400).json({
-        success: false,
-        message: error.message || "Unable to verify payment.",
-      });
-    }
+  return res.status(400).json({
+    success: false,
+    message: error.message || "Unable to verify payment.",
+  });
+}
   },
 );
 
