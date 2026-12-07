@@ -1,0 +1,104 @@
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ADMIN HELPER
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.admin == true;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // PUBLIC MATCH FIXTURES
+    match /matches/{matchId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // PUBLIC STADIUM INFORMATION
+    match /stadiums/{stadiumId} {
+      allow read: if true;
+      allow write: if false;
+    }
+
+    // CUSTOMER USER PROFILES
+    match /users/{userId} {
+
+      allow create: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.role == "customer";
+
+      allow read: if isSignedIn()
+        && request.auth.uid == userId;
+
+      allow update: if isSignedIn()
+        && request.auth.uid == userId
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.diff(resource.data)
+          .affectedKeys()
+          .hasOnly([
+            "displayName",
+            "phoneNumber",
+            "photoURL",
+            "updatedAt"
+          ]);
+
+      allow delete: if false;
+    }
+
+    // BOOKINGS
+    match /bookings/{bookingId} {
+      allow read: if isSignedIn()
+        && (
+          resource.data.customerId == request.auth.uid
+          || isAdmin()
+        );
+
+      allow create, update, delete: if false;
+    }
+
+    // PAYMENTS
+    match /payments/{paymentId} {
+      allow read: if isSignedIn()
+        && (
+          resource.data.customerId == request.auth.uid
+          || isAdmin()
+        );
+
+      allow create, update, delete: if false;
+    }
+
+    // TICKETS
+    match /tickets/{ticketId} {
+      allow read: if isSignedIn()
+        && (
+          resource.data.customerId == request.auth.uid
+          || isAdmin()
+        );
+
+      allow create, update, delete: if false;
+    }
+
+    // SEAT LOCKS
+    match /seatLocks/{lockId} {
+      allow read, write: if false;
+    }
+
+    // M-PESA CALLBACK INBOX
+    match /mpesaCallbacks/{callbackId} {
+      allow read, write: if false;
+    }
+
+    // DENY EVERYTHING ELSE
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
