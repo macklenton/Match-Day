@@ -4,12 +4,12 @@ import PaymentCard from "./PaymentCard";
 
 export default function PaymentQueue({
   payments,
-  drafts,
   busyPayment,
   queryResults,
   updateDraft,
   getDraft,
   onQueryStk,
+  onMockPayment,
   onReconcile,
   onApprove,
   onReject,
@@ -44,6 +44,7 @@ export default function PaymentQueue({
           busy={busyPayment === payment.paymentId}
           queryResult={queryResults[payment.paymentId]}
           onQueryStk={onQueryStk}
+          onMockPayment={onMockPayment}
           onReconcile={onReconcile}
           onApprove={onApprove}
           onReject={onReject}
@@ -52,4 +53,3 @@ export default function PaymentQueue({
     </section>
   );
 }
-
