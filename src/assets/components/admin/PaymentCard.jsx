@@ -9,6 +9,8 @@ import {
   RefreshCw,
   Ticket,
   User,
+  FlaskConical,
+  ShieldCheck,
 } from "lucide-react";
 
 import PaymentVerification from "./PaymentVerification";
@@ -37,7 +39,35 @@ const statusDetails = {
   awaiting_verification: {
     label: "Awaiting admin verification",
     description:
-      "A successful callback was received. Independent reconciliation is required.",
+      "Payment evidence has been recorded. Administrator approval is still required before ticket issuance.",
+    color: "text-green-400",
+    background: "bg-green-500/10 border-green-500/20",
+  },
+  failed: {
+    label: "Payment failed",
+    description:
+      "The payment attempt was unsuccessful. Review its failure details.",
+    color: "text-red-400",
+    background: "bg-red-500/10 border-red-500/20",
+  },
+  rejected: {
+    label: "Payment rejected",
+    description:
+      "The administrator rejected this payment after reviewing its evidence.",
+    color: "text-red-400",
+    background: "bg-red-500/10 border-red-500/20",
+  },
+  paid: {
+    label: "Payment completed",
+    description:
+      "The backend has recorded this payment as completed.",
+    color: "text-green-400",
+    background: "bg-green-500/10 border-green-500/20",
+  },
+  verified: {
+    label: "Payment verified",
+    description:
+      "The backend has recorded this payment as verified.",
     color: "text-green-400",
     background: "bg-green-500/10 border-green-500/20",
   },
@@ -80,7 +110,9 @@ const seatNames = (payment) => {
     return (
       booking.seats
         .map((seat) =>
-          typeof seat === "string" ? seat : seat.seatId
+          typeof seat === "string"
+            ? seat
+            : seat?.seatId || seat?.id
         )
         .filter(Boolean)
         .join(", ") || "Not available"
@@ -97,9 +129,9 @@ const dateText = (value) => {
 
   if (value?.toDate) {
     date = value.toDate();
-  } else if (value?._seconds) {
+  } else if (typeof value === "object" && value?._seconds) {
     date = new Date(value._seconds * 1000);
-  } else if (value?.seconds) {
+  } else if (typeof value === "object" && value?.seconds) {
     date = new Date(value.seconds * 1000);
   } else {
     date = new Date(value);
@@ -115,8 +147,15 @@ const dateText = (value) => {
   });
 };
 
-const money = (amount) =>
-  `KSh ${Number(amount || 0).toLocaleString("en-KE")}`;
+const money = (amount) => {
+  const numericAmount = Number(amount);
+
+  if (!Number.isFinite(numericAmount)) {
+    return "KSh 0";
+  }
+
+  return `KSh ${numericAmount.toLocaleString("en-KE")}`;
+};
 
 export default function PaymentCard({
   payment,
@@ -125,17 +164,72 @@ export default function PaymentCard({
   busy,
   queryResult,
   onQueryStk,
+  onMockPayment,
   onReconcile,
   onApprove,
   onReject,
 }) {
   const details = statusDetails[payment.status];
 
-  const reconciled =
-    payment.safaricomVerification?.confirmed === true;
+  // --------------------------------------------------
+  // IDENTIFY PAYMENT VERIFICATION METHOD
+  // --------------------------------------------------
+
+  const sandboxMock =
+    payment.sandboxMock?.enabled === true ||
+    payment.verificationMethod === "sandbox_mock" ||
+    payment.safaricomVerification?.method === "sandbox_mock";
+
+  const manualSafaricomVerification =
+    !sandboxMock &&
+    payment.safaricomVerification?.confirmed === true &&
+    (
+      payment.safaricomVerification?.method ===
+        "manual_safaricom_record_check" ||
+      payment.verificationMethod ===
+        "manual_safaricom_record_check"
+    );
+
+  const reconciled = manualSafaricomVerification;
+
+  const hasSuccessfulCallback =
+    payment.callbackResultCode !== undefined &&
+    payment.callbackResultCode !== null &&
+    Number(payment.callbackResultCode) === 0;
+
+  const hasReceipt = Boolean(payment.mpesaReceiptNumber);
+
+  const hasSuccessfulPaymentEvidence =
+    hasSuccessfulCallback ||
+    hasReceipt ||
+    sandboxMock ||
+    manualSafaricomVerification;
+
+  // --------------------------------------------------
+  // ACTION AVAILABILITY
+  // --------------------------------------------------
+
+  const canQueryStk =
+    ["pending", "initiation_unknown"].includes(payment.status) &&
+    Boolean(payment.checkoutRequestId);
+
+  const canMockPayment =
+    ["pending", "initiation_unknown"].includes(payment.status) &&
+    !hasSuccessfulPaymentEvidence &&
+    !payment.processedCallbackId &&
+    payment.callbackResultCode == null;
+
+  const canShowVerification =
+    payment.status === "awaiting_verification";
+
+  const safeQueryResult =
+    queryResult && typeof queryResult === "object"
+      ? queryResult
+      : null;
 
   return (
     <article className="bg-[#11151D] border border-[#262E3D] rounded-2xl overflow-hidden">
+
       {/* Payment heading */}
       <div className="p-5 md:p-6 border-b border-[#262E3D] flex flex-col md:flex-row md:justify-between gap-4">
         <div>
@@ -150,18 +244,25 @@ export default function PaymentCard({
                 "bg-gray-500/10 border-gray-500/20"
               } ${details?.color || "text-gray-400"}`}
             >
-              {details?.label || payment.status}
+              {details?.label || payment.status || "Unknown status"}
             </span>
 
-            {reconciled && (
+            {sandboxMock && (
+              <span className="text-xs rounded-full px-3 py-1 border border-orange-500/20 bg-orange-500/10 text-orange-400">
+                Sandbox TEST
+              </span>
+            )}
+
+            {manualSafaricomVerification && (
               <span className="text-xs rounded-full px-3 py-1 border border-green-500/20 bg-green-500/10 text-green-400">
-                Reconciled
+                <ShieldCheck size={12} className="inline mr-1" />
+                Safaricom reconciled
               </span>
             )}
           </div>
 
           <p className="text-xs text-gray-500 break-all">
-            Payment ID: {payment.paymentId}
+            Payment ID: {payment.paymentId || "Unavailable"}
           </p>
         </div>
 
@@ -177,6 +278,7 @@ export default function PaymentCard({
       {/* Customer and booking information */}
       <div className="p-5 md:p-6">
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5 mb-6">
+
           <div>
             <p className="text-xs text-gray-500 flex items-center gap-2 mb-2">
               <User size={14} />
@@ -259,26 +361,88 @@ export default function PaymentCard({
             {details?.description || "Review this payment record."}
           </p>
 
+          {/* SANDBOX TEST EVIDENCE */}
+          {sandboxMock && (
+            <div className="mt-4 rounded-lg border border-orange-500/20 bg-orange-500/5 p-4">
+              <div className="flex items-center gap-2 text-orange-400 font-semibold text-sm">
+                <FlaskConical size={17} />
+                Sandbox mock payment evidence
+              </div>
+
+              <p className="text-sm text-gray-300 mt-2">
+                This is a simulated transaction. It is not a real
+                Safaricom payment and must not be reported as money
+                received from the customer.
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3 text-sm">
+                <div>
+                  <p className="text-xs text-gray-500">
+                    Test receipt
+                  </p>
+
+                  <p className="text-orange-300 break-all">
+                    {payment.sandboxMock?.receiptNumber ||
+                      payment.mpesaReceiptNumber ||
+                      "Not available"}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-gray-500">
+                    Simulation outcome
+                  </p>
+
+                  <p className="text-white capitalize">
+                    {payment.sandboxMock?.outcome ||
+                      "Not available"}
+                  </p>
+                </div>
+              </div>
+
+              {payment.status === "awaiting_verification" && (
+                <p className="text-xs text-orange-300 mt-3">
+                  Successful test evidence is recorded. Administrator
+                  approval is still required before issuing the test ticket.
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* MANUAL SAFARICOM EVIDENCE */}
+          {manualSafaricomVerification && (
+            <div className="mt-4 rounded-lg border border-green-500/20 bg-green-500/5 p-4">
+              <div className="flex items-center gap-2 text-green-400 font-semibold text-sm">
+                <ShieldCheck size={17} />
+                Manual Safaricom verification
+              </div>
+
+              <p className="text-sm text-gray-300 mt-2">
+                The administrator has recorded an independent
+                Safaricom transaction-record check.
+              </p>
+            </div>
+          )}
+
+          {/* STK QUERY AND SANDBOX ACTIONS */}
           {(payment.status === "pending" ||
             payment.status === "initiation_unknown") && (
-            <div className="mt-4">
+            <div className="mt-4 space-y-3">
+
               {payment.checkoutRequestId ? (
                 <>
-                  <p className="text-xs text-gray-500 break-all mb-3">
+                  <p className="text-xs text-gray-500 break-all">
                     Checkout Request ID: {payment.checkoutRequestId}
                   </p>
 
                   <button
                     type="button"
                     onClick={() => onQueryStk(payment)}
-                    disabled={busy}
+                    disabled={busy || !canQueryStk}
                     className="inline-flex items-center gap-2 rounded-xl px-4 py-3 bg-[#202736] border border-[#3B4658] hover:border-[#C6F36B] text-sm font-semibold text-white disabled:opacity-50"
                   >
                     {busy ? (
-                      <Loader2
-                        size={16}
-                        className="animate-spin"
-                      />
+                      <Loader2 size={16} className="animate-spin" />
                     ) : (
                       <RefreshCw size={16} />
                     )}
@@ -295,6 +459,51 @@ export default function PaymentCard({
                   again.
                 </div>
               )}
+
+              {/* Sandbox-only mock action */}
+              {canMockPayment && (
+                <div className="border-t border-[#303846] pt-4">
+                  <p className="text-xs text-orange-300 mb-3">
+                    Sandbox testing only. This action simulates a
+                    payment and does not charge the customer.
+                  </p>
+
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onMockPayment(payment, "success")}
+                      disabled={busy || !onMockPayment}
+                      className="inline-flex items-center gap-2 rounded-xl px-4 py-3 bg-orange-500/10 border border-orange-500/30 hover:border-orange-400 text-sm font-semibold text-orange-300 disabled:opacity-50"
+                    >
+                      {busy ? (
+                        <Loader2 size={16} className="animate-spin" />
+                      ) : (
+                        <FlaskConical size={16} />
+                      )}
+
+                      Simulate successful payment
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onMockPayment(payment, "failed")}
+                      disabled={busy || !onMockPayment}
+                      className="inline-flex items-center gap-2 rounded-xl px-4 py-3 bg-red-500/10 border border-red-500/30 hover:border-red-400 text-sm font-semibold text-red-300 disabled:opacity-50"
+                    >
+                      Simulate failed payment
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => onMockPayment(payment, "cancelled")}
+                      disabled={busy || !onMockPayment}
+                      className="inline-flex items-center gap-2 rounded-xl px-4 py-3 bg-[#202736] border border-[#3B4658] hover:border-orange-400 text-sm font-semibold text-gray-300 disabled:opacity-50"
+                    >
+                      Simulate cancellation
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -305,8 +514,30 @@ export default function PaymentCard({
             </p>
           )}
 
+          {payment.status === "failed" && (
+            <p className="text-sm text-red-400 mt-4">
+              This payment attempt has been marked as failed.
+              Do not issue a ticket for this transaction.
+            </p>
+          )}
+
+          {payment.status === "rejected" && (
+            <p className="text-sm text-red-400 mt-4">
+              This payment has been rejected. Review the
+              administrator's recorded decision if necessary.
+            </p>
+          )}
+
+          {(payment.status === "paid" ||
+            payment.status === "verified") && (
+            <p className="text-sm text-green-400 mt-4">
+              The backend reports this payment as completed.
+              Check the associated booking and ticket records.
+            </p>
+          )}
+
           {/* STK query result */}
-          {queryResult && (
+          {safeQueryResult && (
             <div className="mt-4 rounded-lg border border-[#303846] p-3">
               <p className="text-xs text-gray-400 mb-2">
                 Latest STK Query response
@@ -315,13 +546,13 @@ export default function PaymentCard({
               <p className="text-sm text-white">
                 Result code:{" "}
                 {String(
-                  queryResult.ResultCode ?? "Not returned"
+                  safeQueryResult.ResultCode ?? "Not returned"
                 )}
               </p>
 
               <p className="text-sm text-gray-400 mt-1">
-                {queryResult.ResultDesc ||
-                  queryResult.ResponseDescription ||
+                {safeQueryResult.ResultDesc ||
+                  safeQueryResult.ResponseDescription ||
                   "No result description returned."}
               </p>
 
@@ -333,16 +564,29 @@ export default function PaymentCard({
           )}
 
           {/* Verification component */}
-          <PaymentVerification
-            payment={payment}
-            draft={draft}
-            updateDraft={updateDraft}
-            busy={busy}
-            reconciled={reconciled}
-            onReconcile={onReconcile}
-            onApprove={onApprove}
-            onReject={onReject}
-          />
+          {canShowVerification && (
+            <PaymentVerification
+              payment={payment}
+              draft={draft}
+              updateDraft={updateDraft}
+              busy={busy}
+              reconciled={reconciled}
+              onReconcile={onReconcile}
+              onApprove={onApprove}
+              onReject={onReject}
+            />
+          )}
+
+          {hasSuccessfulPaymentEvidence &&
+            !reconciled &&
+            !sandboxMock &&
+            payment.status !== "awaiting_verification" && (
+              <p className="text-xs text-yellow-400 mt-4">
+                Payment evidence exists, but this record has not
+                completed independent Safaricom reconciliation.
+                Do not issue a ticket based on this information alone.
+              </p>
+            )}
         </div>
       </div>
     </article>
