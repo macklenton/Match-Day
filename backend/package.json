@@ -1,3 +1,4 @@
+
 {
   "name": "backend",
   "version": "1.0.0",
@@ -7,6 +8,8 @@
   "scripts": {
     "start": "node server.js",
     "check": "node --check server.js",
+    "check:firebase": "node --check firebaseAdmin.js",
+    "check:all": "node --check server.js && node --check firebaseAdmin.js",
     "test:admin": "node test-admin-access.mjs && node test-admin-claim.mjs",
     "test:payments": "node test-admin-payment-verification.mjs",
     "test:bookings": "node test-booking-validation.mjs && node test-booking-success.mjs",
