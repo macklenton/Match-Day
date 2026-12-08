@@ -5,7 +5,7 @@ import { Loader2, ShieldCheck } from "lucide-react";
 import { auth } from "../firebase/firebase";
 
 import AdminHeader from "./admin/AdminHeader";
-import AdminAlerts from "./admin/AdminALerts";;
+import AdminAlerts from "./admin/AdminALerts";
 import AdminStats from "./admin/AdminStats";
 import PaymentFilters from "./admin/PaymentFilters";
 import PaymentQueue from "./admin/PaymentQueue";
@@ -17,6 +17,27 @@ import PaymentQueue from "./admin/PaymentQueue";
 const API_BASE_URL = (
   import.meta.env.VITE_API_URL || "http://localhost:5000"
 ).replace(/\/$/, "");
+
+// --------------------------------------------------
+// PAYMENT EVIDENCE HELPERS
+// --------------------------------------------------
+
+function isSandboxMock(payment) {
+  return (
+    payment?.sandboxMock?.enabled === true ||
+    payment?.verificationMethod === "sandbox_mock" ||
+    payment?.safaricomVerification?.method === "sandbox_mock"
+  );
+}
+
+function isManualSafaricomVerification(payment) {
+  return (
+    payment?.safaricomVerification?.confirmed === true &&
+    (payment?.safaricomVerification?.method ===
+      "manual_safaricom_record_check" ||
+      payment?.verificationMethod === "manual_safaricom_record_check")
+  );
+}
 
 // --------------------------------------------------
 // MAIN ADMIN DASHBOARD
@@ -53,6 +74,16 @@ export default function AdminDashboard() {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setAdmin(user || null);
       setAuthReady(true);
+
+      if (!user) {
+        setPayments([]);
+        setDrafts({});
+        setQueryResults({});
+        setLoading(false);
+        setRefreshing(false);
+      } else {
+        setLoading(true);
+      }
     });
 
     return () => unsubscribe();
@@ -95,18 +126,40 @@ export default function AdminDashboard() {
         throw new Error(
           data.message ||
             data.error ||
-            `Request failed with status ${response.status}.`
+            `Request failed with status ${response.status}.`,
         );
       }
 
       return data;
     },
-    [admin]
+    [admin],
   );
 
   // --------------------------------------------------
   // LOAD UNRESOLVED PAYMENTS
   // --------------------------------------------------
+
+  const fetchPayments = useCallback(async () => {
+    if (!admin) return;
+
+    try {
+      const data = await apiRequest("/api/admin/payments/pending");
+
+      const paymentList = Array.isArray(data)
+        ? data
+        : Array.isArray(data.payments)
+          ? data.payments
+          : [];
+
+      setError("");
+      setPayments(paymentList);
+    } catch (err) {
+      setError(err.message || "Unable to load payments.");
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [admin, apiRequest]);
 
   const loadPayments = useCallback(
     async (isRefresh = false) => {
@@ -118,31 +171,18 @@ export default function AdminDashboard() {
         setLoading(true);
       }
 
-      setError("");
-
-      try {
-        const data = await apiRequest("/api/admin/payments/pending");
-
-        const paymentList = Array.isArray(data)
-          ? data
-          : data.payments || [];
-
-        setPayments(paymentList);
-      } catch (err) {
-        setError(err.message || "Unable to load payments.");
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
+      await fetchPayments();
     },
-    [admin, apiRequest]
+    [admin, fetchPayments],
   );
 
   useEffect(() => {
     if (admin) {
-      loadPayments();
+      fetchPayments();
+    } else if (authReady) {
+      setLoading(false);
     }
-  }, [admin, loadPayments]);
+  }, [admin, authReady, fetchPayments]);
 
   // --------------------------------------------------
   // PAYMENT DRAFTS
@@ -158,29 +198,25 @@ export default function AdminDashboard() {
 
       return {
         receiptNumber: payment.mpesaReceiptNumber || "",
-        amount:
-          payment.transactionAmount ??
-          payment.amount ??
-          "",
+        amount: payment.transactionAmount ?? payment.amount ?? "",
+        transactionDate: payment.transactionDate || "",
+        verificationSource: "safaricom_statement",
         note: "",
       };
     },
-    [drafts]
+    [drafts],
   );
 
   const updateDraft = useCallback(
     (paymentId, field, value) => {
       setDrafts((previous) => {
-        const payment = payments.find(
-          (item) => item.paymentId === paymentId
-        );
+        const payment = payments.find((item) => item.paymentId === paymentId);
 
         const currentDraft = previous[paymentId] || {
           receiptNumber: payment?.mpesaReceiptNumber || "",
-          amount:
-            payment?.transactionAmount ??
-            payment?.amount ??
-            "",
+          amount: payment?.transactionAmount ?? payment?.amount ?? "",
+          transactionDate: payment?.transactionDate || "",
+          verificationSource: "safaricom_statement",
           note: "",
         };
 
@@ -193,7 +229,7 @@ export default function AdminDashboard() {
         };
       });
     },
-    [payments]
+    [payments],
   );
 
   // --------------------------------------------------
@@ -203,17 +239,24 @@ export default function AdminDashboard() {
   const queryStk = async (payment) => {
     if (!payment?.paymentId) return;
 
+    if (!payment.checkoutRequestId) {
+      setError(
+        "This payment has no saved Checkout Request ID. STK Query cannot be performed.",
+      );
+      return;
+    }
+
     setBusyPayment(payment.paymentId);
     setError("");
     setNotice("");
 
     try {
       const data = await apiRequest(
-        `/api/admin/payments/${payment.paymentId}/query`,
+        `/api/admin/payments/${encodeURIComponent(payment.paymentId)}/query`,
         {
           method: "POST",
           body: JSON.stringify({}),
-        }
+        },
       );
 
       setQueryResults((previous) => ({
@@ -222,7 +265,7 @@ export default function AdminDashboard() {
       }));
 
       setNotice(
-        "STK query completed. This result is diagnostic information, not proof of payment."
+        "STK query completed. Its response is diagnostic information, not independent proof of payment.",
       );
     } catch (err) {
       setError(err.message || "Unable to query the STK transaction.");
@@ -232,35 +275,40 @@ export default function AdminDashboard() {
   };
 
   // --------------------------------------------------
-  // RECORD SAFARICOM RECONCILIATION
+  // SANDBOX MOCK PAYMENT
   // --------------------------------------------------
 
-  const reconcilePayment = async (payment) => {
+  const mockPayment = async (payment, outcome = "success") => {
     if (!payment?.paymentId) return;
 
-    const draft = getDraft(payment);
-
-    const receiptNumber = String(draft.receiptNumber || "").trim();
-    const amount = Number(draft.amount);
-    const verificationNote = String(draft.note || "").trim();
-
-    if (!receiptNumber) {
-      setError("Enter the receipt number confirmed in Safaricom records.");
+    if (!["pending", "initiation_unknown"].includes(payment.status)) {
+      setError("Only pending or uncertain payment attempts can be simulated.");
       return;
     }
 
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setError("Enter a valid confirmed payment amount.");
+    if (
+      payment.mpesaReceiptNumber ||
+      payment.processedCallbackId ||
+      (payment.callbackResultCode !== undefined &&
+        payment.callbackResultCode !== null) ||
+      payment.sandboxMock?.enabled === true ||
+      payment.safaricomVerification?.confirmed === true
+    ) {
+      setError(
+        "This payment already has payment evidence. Do not create another mock transaction.",
+      );
       return;
     }
 
-    if (!verificationNote) {
-      setError("Add a note describing the Safaricom verification you performed.");
+    if (!["success", "failed", "cancelled"].includes(outcome)) {
+      setError("Invalid sandbox simulation outcome.");
       return;
     }
 
     const confirmed = window.confirm(
-      "Have you independently checked this receipt and amount against Safaricom transaction records?"
+      outcome === "success"
+        ? "Simulate a SUCCESSFUL sandbox payment? This does not charge the customer or prove that real money was received. The payment will still require administrator approval before a ticket is issued."
+        : `Simulate a ${outcome.toUpperCase()} sandbox payment? A failed or cancelled simulation may release the reserved seats.`,
     );
 
     if (!confirmed) return;
@@ -271,38 +319,114 @@ export default function AdminDashboard() {
 
     try {
       await apiRequest(
-        `/api/admin/payments/${payment.paymentId}/reconcile`,
+        `/api/admin/payments/${encodeURIComponent(payment.paymentId)}/mock`,
+        {
+          method: "POST",
+          body: JSON.stringify({ outcome }),
+        },
+      );
+
+      await loadPayments(true);
+
+      setNotice(
+        outcome === "success"
+          ? "Sandbox payment simulation completed. TEST evidence has been recorded. The payment still requires administrator approval before ticket issuance."
+          : `Sandbox ${outcome} simulation completed. The payment record has been updated.`,
+      );
+    } catch (err) {
+      setError(err.message || "Unable to simulate the sandbox payment.");
+    } finally {
+      setBusyPayment(null);
+    }
+  };
+
+  // --------------------------------------------------
+  // RECORD MANUAL SAFARICOM RECONCILIATION
+  // --------------------------------------------------
+
+  const reconcilePayment = async (payment) => {
+    if (!payment?.paymentId) return;
+
+    if (isSandboxMock(payment)) {
+      setError(
+        "Sandbox mock evidence cannot be reconciled against Safaricom records.",
+      );
+      return;
+    }
+
+    const draft = getDraft(payment);
+
+    const receiptNumber = String(draft.receiptNumber || "").trim();
+
+    const amount = Number(draft.amount);
+
+    const transactionDate = String(draft.transactionDate || "").trim();
+
+    const verificationSource = String(draft.verificationSource || "").trim();
+
+    const verificationNote = String(draft.note || "").trim();
+
+    if (!receiptNumber) {
+      setError("Enter the receipt number confirmed in Safaricom records.");
+      return;
+    }
+
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      setError("Enter a valid whole-number payment amount in KES.");
+      return;
+    }
+
+    if (!transactionDate || Number.isNaN(Date.parse(transactionDate))) {
+      setError("Enter the transaction date shown in Safaricom records.");
+      return;
+    }
+
+    if (
+      !["safaricom_statement", "safaricom_portal"].includes(verificationSource)
+    ) {
+      setError("Select a valid independent Safaricom verification source.");
+      return;
+    }
+
+    if (verificationNote.length < 5) {
+      setError(
+        "Add a meaningful note describing the Safaricom verification you performed.",
+      );
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Have you independently checked the receipt, amount, phone number and transaction date against actual Safaricom records?",
+    );
+
+    if (!confirmed) return;
+
+    setBusyPayment(payment.paymentId);
+    setError("");
+    setNotice("");
+
+    try {
+      await apiRequest(
+        `/api/admin/payments/${encodeURIComponent(
+          payment.paymentId,
+        )}/reconcile`,
         {
           method: "POST",
           body: JSON.stringify({
             confirmedInSafaricom: true,
             receiptNumber,
             amount,
+            transactionDate,
+            verificationSource,
             verificationNote,
           }),
-        }
+        },
       );
 
-      // Update the local display only after the backend confirms success.
-      setPayments((previous) =>
-        previous.map((item) =>
-          item.paymentId === payment.paymentId
-            ? {
-                ...item,
-                safaricomVerification: {
-                  ...item.safaricomVerification,
-                  confirmed: true,
-                  receiptNumber,
-                  amount,
-                  verificationNote,
-                },
-              }
-            : item
-        )
-      );
+      await loadPayments(true);
 
       setNotice(
-        "Safaricom verification recorded. Review the payment before approving it."
+        "Manual Safaricom verification recorded. Review the updated payment record before approving it.",
       );
     } catch (err) {
       setError(err.message || "Unable to record Safaricom verification.");
@@ -323,18 +447,44 @@ export default function AdminDashboard() {
       return;
     }
 
-    if (!payment.safaricomVerification?.confirmed) {
+    const sandboxMock = isSandboxMock(payment);
+    const manualSafaricom = isManualSafaricomVerification(payment);
+
+    // A mock payment must have successful sandbox evidence.
+    if (sandboxMock) {
+      if (
+        payment.sandboxMock?.enabled !== true ||
+        payment.sandboxMock?.environment !== "sandbox" ||
+        payment.sandboxMock?.outcome !== "success" ||
+        !payment.sandboxMock?.receiptNumber
+      ) {
+        setError(
+          "This sandbox mock payment does not contain valid successful test evidence.",
+        );
+        return;
+      }
+    } else if (!manualSafaricom) {
       setError(
-        "Record independent Safaricom verification before approving this payment."
+        "This payment has no recognized verification method. Record manual Safaricom verification or create a permitted sandbox simulation first.",
       );
       return;
     }
 
     const draft = getDraft(payment);
+
     const verificationNote = String(draft.note || "").trim();
 
+    if (verificationNote.length < 5) {
+      setError(
+        "Enter a meaningful administrator note before approving this payment.",
+      );
+      return;
+    }
+
     const confirmed = window.confirm(
-      "Approve this verified payment and allow the backend to issue the ticket?"
+      sandboxMock
+        ? "Approve this SANDBOX TEST payment? No real money was received. The backend will issue a test ticket if all checks pass."
+        : "Approve this independently verified Safaricom payment and allow the backend to issue the ticket?",
     );
 
     if (!confirmed) return;
@@ -345,21 +495,23 @@ export default function AdminDashboard() {
 
     try {
       await apiRequest(
-        `/api/admin/payments/${payment.paymentId}/verify`,
+        `/api/admin/payments/${encodeURIComponent(payment.paymentId)}/verify`,
         {
           method: "POST",
           body: JSON.stringify({
             decision: "approve",
             verificationNote,
           }),
-        }
+        },
       );
+
+      await loadPayments(true);
 
       setNotice(
-        "Payment approved successfully. The backend has processed the approval."
+        sandboxMock
+          ? "Sandbox test payment approved. Check the booking and ticket records to confirm test ticket issuance."
+          : "Safaricom-verified payment approved. Check the booking and ticket records to confirm ticket issuance.",
       );
-
-      await loadPayments();
     } catch (err) {
       setError(err.message || "Unable to approve this payment.");
     } finally {
@@ -375,20 +527,41 @@ export default function AdminDashboard() {
     if (!payment?.paymentId) return;
 
     if (payment.status !== "awaiting_verification") {
-      setError("Only payments awaiting verification can be rejected.");
+      setError(
+        "Only payments awaiting verification can be reviewed for rejection.",
+      );
+      return;
+    }
+
+    const callbackSucceeded =
+      payment.callbackResultCode !== undefined &&
+      payment.callbackResultCode !== null &&
+      Number(payment.callbackResultCode) === 0;
+
+    const hasReceipt = Boolean(payment.mpesaReceiptNumber);
+    const sandboxMock = isSandboxMock(payment);
+    const manualSafaricom = isManualSafaricomVerification(payment);
+
+    if (callbackSucceeded || hasReceipt || sandboxMock || manualSafaricom) {
+      setError(
+        "This payment already has successful payment evidence. Do not reject it through the payment workflow. Investigate discrepancies separately.",
+      );
       return;
     }
 
     const draft = getDraft(payment);
+
     const verificationNote = String(draft.note || "").trim();
 
-    if (!verificationNote) {
-      setError("Enter an administrator note explaining the rejection.");
+    if (verificationNote.length < 5) {
+      setError(
+        "Enter a meaningful administrator note explaining why this payment should be rejected.",
+      );
       return;
     }
 
     const confirmed = window.confirm(
-      "Are you sure you want to reject this payment?"
+      "Have you confirmed that this transaction was not successfully paid? Rejecting it may release the reserved seats.",
     );
 
     if (!confirmed) return;
@@ -399,19 +572,19 @@ export default function AdminDashboard() {
 
     try {
       await apiRequest(
-        `/api/admin/payments/${payment.paymentId}/verify`,
+        `/api/admin/payments/${encodeURIComponent(payment.paymentId)}/verify`,
         {
           method: "POST",
           body: JSON.stringify({
             decision: "reject",
             verificationNote,
           }),
-        }
+        },
       );
 
-      setNotice("Payment rejected successfully.");
+      await loadPayments(true);
 
-      await loadPayments();
+      setNotice("Payment rejection was accepted by the backend.");
     } catch (err) {
       setError(err.message || "Unable to reject this payment.");
     } finally {
@@ -425,32 +598,23 @@ export default function AdminDashboard() {
 
   const counts = useMemo(() => {
     const totalAmount = payments.reduce((total, payment) => {
-      const amount = Number(
-        payment.transactionAmount ?? payment.amount ?? 0
-      );
+      const amount = Number(payment.transactionAmount ?? payment.amount ?? 0);
 
       return total + (Number.isFinite(amount) ? amount : 0);
     }, 0);
 
     return {
       total: payments.length,
-
-      pending: payments.filter(
-        (payment) => payment.status === "pending"
-      ).length,
-
-      initiating: payments.filter(
-        (payment) => payment.status === "initiating"
-      ).length,
-
+      pending: payments.filter((payment) => payment.status === "pending")
+        .length,
+      initiating: payments.filter((payment) => payment.status === "initiating")
+        .length,
       unknown: payments.filter(
-        (payment) => payment.status === "initiation_unknown"
+        (payment) => payment.status === "initiation_unknown",
       ).length,
-
       verification: payments.filter(
-        (payment) => payment.status === "awaiting_verification"
+        (payment) => payment.status === "awaiting_verification",
       ).length,
-
       amount: totalAmount,
     };
   }, [payments]);
@@ -464,27 +628,28 @@ export default function AdminDashboard() {
 
     return payments.filter((payment) => {
       const matchesStatus =
-        statusFilter === "all" ||
-        payment.status === statusFilter;
+        statusFilter === "all" || payment.status === statusFilter;
 
       const searchableText = [
         payment.paymentId,
         payment.bookingId,
         payment.customerId,
         payment.phoneNumber,
-        payment.phone,
+        payment.transactionPhone,
         payment.mpesaReceiptNumber,
         payment.customerName,
         payment.matchName,
+        payment.checkoutRequestId,
         payment.status,
+        payment.verificationMethod,
+        payment.sandboxMock?.receiptNumber,
         JSON.stringify(payment),
       ]
         .filter(Boolean)
         .join(" ")
         .toLowerCase();
 
-      const matchesSearch =
-        !searchTerm || searchableText.includes(searchTerm);
+      const matchesSearch = !searchTerm || searchableText.includes(searchTerm);
 
       return matchesStatus && matchesSearch;
     });
@@ -494,13 +659,10 @@ export default function AdminDashboard() {
   // AUTHENTICATION LOADING SCREEN
   // --------------------------------------------------
 
-  if (!authReady || loading) {
+  if (!authReady || (admin && loading)) {
     return (
       <div className="min-h-screen bg-[#090B10] flex flex-col items-center justify-center text-white">
-        <Loader2
-          size={38}
-          className="animate-spin text-[#C6F36B] mb-4"
-        />
+        <Loader2 size={38} className="animate-spin text-[#C6F36B] mb-4" />
 
         <p className="text-gray-400 text-sm">
           Loading MATCHDAY administration...
@@ -517,10 +679,7 @@ export default function AdminDashboard() {
     return (
       <div className="min-h-screen bg-[#090B10] flex items-center justify-center px-5">
         <div className="max-w-md w-full text-center bg-[#11151D] border border-[#262E3D] rounded-2xl p-8">
-          <ShieldCheck
-            size={42}
-            className="text-[#C6F36B] mx-auto mb-5"
-          />
+          <ShieldCheck size={42} className="text-[#C6F36B] mx-auto mb-5" />
 
           <h1 className="text-2xl font-bold text-white">
             Administrator sign-in required
@@ -565,12 +724,12 @@ export default function AdminDashboard() {
 
         <PaymentQueue
           payments={filteredPayments}
-          drafts={drafts}
           busyPayment={busyPayment}
           queryResults={queryResults}
           updateDraft={updateDraft}
           getDraft={getDraft}
           onQueryStk={queryStk}
+          onMockPayment={mockPayment}
           onReconcile={reconcilePayment}
           onApprove={approvePayment}
           onReject={rejectPayment}
@@ -578,8 +737,8 @@ export default function AdminDashboard() {
 
         <footer className="border-t border-[#262E3D] mt-10 pt-6 pb-4">
           <p className="text-xs text-gray-500 text-center">
-            MATCHDAY Payment Administration · Unresolved payment value is
-            not confirmed revenue.
+            MATCHDAY Payment Administration · Unresolved payment value is not
+            confirmed revenue.
           </p>
         </footer>
       </div>
