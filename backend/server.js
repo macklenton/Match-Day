@@ -5,6 +5,9 @@ const crypto = require("crypto");
 const dotenv = require("dotenv");
 const path = require("path");
 
+// Load environment variables BEFORE initializing Firebase.
+dotenv.config({ path: path.join(__dirname, ".env") });
+
 const { adminAuth, db } = require("./firebaseAdmin");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 
@@ -12,12 +15,16 @@ const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 // ENVIRONMENT
 // --------------------------------------------------
 
-dotenv.config({ path: path.join(__dirname, ".env") });
-
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-const MPESA_ENV = process.env.MPESA_ENV || "sandbox";
+const MPESA_ENV = String(process.env.MPESA_ENV || "sandbox")
+  .trim()
+  .toLowerCase();
+
+if (!["sandbox", "production"].includes(MPESA_ENV)) {
+  throw new Error("Invalid MPESA_ENV. Use either sandbox or production.");
+}
 
 const BASE_URL =
   MPESA_ENV === "production"
@@ -29,8 +36,11 @@ const PAYMENTS = "payments";
 const TICKETS = "tickets";
 const SEAT_LOCKS = "seatLocks";
 const CALLBACKS = "mpesaCallbacks";
+const RECEIPT_CLAIMS = "mpesaReceiptClaims";
 
 const HOLD_MINUTES = 10;
+const CALLBACK_RETRY_MS = 15000;
+const CALLBACK_BATCH_SIZE = 25;
 
 app.use(
   cors({
@@ -74,7 +84,7 @@ async function verifyFirebaseToken(req, res, next) {
       admin: decodedToken.admin === true,
     };
 
-    next();
+    return next();
   } catch (error) {
     console.error("Authentication error:", error.message);
 
@@ -93,7 +103,7 @@ function verifyAdmin(req, res, next) {
     });
   }
 
-  next();
+  return next();
 }
 
 // --------------------------------------------------
@@ -104,6 +114,13 @@ function makeSeatLockId(matchId, seatId) {
   return crypto
     .createHash("sha256")
     .update(`${matchId}_${seatId}`)
+    .digest("hex");
+}
+
+function makeReceiptClaimId(receiptNumber) {
+  return crypto
+    .createHash("sha256")
+    .update(String(receiptNumber).trim().toUpperCase())
     .digest("hex");
 }
 
@@ -134,9 +151,6 @@ function generateTimestamp() {
   return `${year}${month}${day}${hours}${minutes}${seconds}`;
 }
 
-// Uses the actual Firestore stadium structure:
-// seatLayout: { rows: ["A", "B", "C", "D"], seatsPerRow: 10 }
-
 function parseStandSeat(stadium, seatId) {
   if (typeof seatId !== "string") {
     throw new Error("Invalid seat ID.");
@@ -162,7 +176,7 @@ function parseStandSeat(stadium, seatId) {
     throw new Error(`Invalid stand: ${standId}`);
   }
 
-  const match = seatNumber.match(/^([A-Z])([1-9]\d*)$/);
+  const match = seatNumber.match(/^([A-Z]+)([1-9]\d*)$/);
 
   if (!match) {
     throw new Error(`Invalid seat number: ${seatNumber}`);
@@ -218,11 +232,15 @@ async function getAccessToken() {
     },
   );
 
+  if (!response.data?.access_token) {
+    throw new Error("Safaricom did not return an access token.");
+  }
+
   return response.data.access_token;
 }
 
-function getCallbackMetadata(callback) {
-  const items = callback?.Body?.stkCallback?.CallbackMetadata?.Item || [];
+function getCallbackMetadata(callbackBody) {
+  const items = callbackBody?.Body?.stkCallback?.CallbackMetadata?.Item || [];
 
   const metadata = {};
 
@@ -235,6 +253,144 @@ function getCallbackMetadata(callback) {
   return metadata;
 }
 
+function callbackDocumentId(callback) {
+  const metadata = getCallbackMetadata({
+    Body: { stkCallback: callback },
+  });
+
+  const identity = [
+    callback.CheckoutRequestID || "",
+    callback.MerchantRequestID || "",
+    callback.ResultCode ?? "",
+    metadata.MpesaReceiptNumber || "",
+    metadata.Amount ?? "",
+    metadata.PhoneNumber ?? "",
+  ].join("|");
+
+  return crypto.createHash("sha256").update(identity).digest("hex");
+}
+
+function toDate(value) {
+  if (!value) return null;
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) ? null : value;
+  }
+
+  if (typeof value === "number") {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  if (typeof value === "string") {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  if (value?.toDate) {
+    return value.toDate();
+  }
+
+  if (value?._seconds) {
+    return new Date(value._seconds * 1000);
+  }
+
+  if (value?.seconds) {
+    return new Date(value.seconds * 1000);
+  }
+
+  return null;
+}
+function toISOString(value) {
+  const date = toDate(value);
+  return date ? date.toISOString() : null;
+}
+
+function serializeTicket(ticket, payment) {
+  const match = ticket.match || {};
+  const stadium = ticket.stadium || {};
+  const seat = ticket.seat || {};
+
+  return {
+    ticketId: ticket.ticketId,
+    ticketNumber: ticket.ticketId,
+    bookingId: ticket.bookingId,
+    bookingReference: ticket.bookingId,
+
+    customerId: ticket.customerId,
+
+    matchId: ticket.matchId,
+    homeTeam: match.homeTeam || "Home Team",
+    awayTeam: match.awayTeam || "Away Team",
+    matchDate: match.date || null,
+    kickoff: match.time || null,
+    match,
+
+    stadiumId: ticket.stadiumId,
+    stadium: stadium.name || "Stadium",
+    stadiumName: stadium.name || "Stadium",
+    stadiumLocation: stadium.location || null,
+
+    seat,
+    seatId: ticket.seatId || seat.seatId || null,
+    stand: seat.standName || null,
+    seatNumber: seat.seatNumber || null,
+
+    amount: ticket.amount ?? seat.price ?? 0,
+    currency: ticket.currency || "KES",
+
+    status: ticket.status || "valid",
+
+    // This is a unique server-generated token, not a ticket ID.
+    qrToken: ticket.qrToken || null,
+
+    createdAt: toISOString(ticket.createdAt),
+
+    paymentStatus: payment?.status || null,
+    mpesaReceiptNumber: payment?.mpesaReceiptNumber || null,
+    paymentMethod: "M-Pesa",
+  };
+}
+
+function serializePayment(payment, paymentId) {
+  return {
+    paymentId,
+    bookingId: payment.bookingId || null,
+    bookingReference: payment.bookingId || null,
+
+    amount: payment.amount ?? 0,
+    currency: payment.currency || "KES",
+
+    status: payment.status || "pending",
+    phoneNumber: payment.phoneNumber || null,
+
+    mpesaReceiptNumber: payment.mpesaReceiptNumber || null,
+    receiptNumber: payment.mpesaReceiptNumber || null,
+
+    transactionAmount: payment.transactionAmount ?? null,
+    transactionDate: toISOString(payment.transactionDate),
+
+    createdAt: toISOString(payment.createdAt),
+    updatedAt: toISOString(payment.updatedAt),
+    verifiedAt: toISOString(payment.verifiedAt),
+
+    verificationMethod: payment.safaricomVerification?.method || null,
+
+    ticketCount: payment.ticketCount || 0,
+  };
+}
+function isDefiniteSafaricomRejection(error) {
+  const data = error.response?.data;
+
+  return (
+    data && data.ResponseCode !== undefined && String(data.ResponseCode) !== "0"
+  );
+}
+
+// --------------------------------------------------
+// DURABLE CALLBACK INBOX
+// --------------------------------------------------
+
 async function storeMpesaCallback(callbackBody) {
   const callback = callbackBody?.Body?.stkCallback;
 
@@ -242,21 +398,352 @@ async function storeMpesaCallback(callbackBody) {
     throw new Error("Invalid M-Pesa callback payload.");
   }
 
-  const callbackRef = db.collection(CALLBACKS).doc();
+  if (
+    !callback.CheckoutRequestID ||
+    callback.ResultCode === undefined ||
+    !Number.isSafeInteger(Number(callback.ResultCode))
+  ) {
+    throw new Error("Callback is missing valid transaction identifiers.");
+  }
 
-  await callbackRef.set({
-    checkoutRequestId: callback.CheckoutRequestID || null,
-    merchantRequestId: callback.MerchantRequestID || null,
-    resultCode:
-      callback.ResultCode !== undefined ? Number(callback.ResultCode) : null,
-    payload: callbackBody,
-    status: "received",
-    receivedAt: FieldValue.serverTimestamp(),
-    processedAt: null,
-    processingError: null,
+  const callbackId = callbackDocumentId(callback);
+  const callbackRef = db.collection(CALLBACKS).doc(callbackId);
+
+  await db.runTransaction(async (transaction) => {
+    const existing = await transaction.get(callbackRef);
+
+    if (existing.exists) {
+      return;
+    }
+
+    transaction.create(callbackRef, {
+      checkoutRequestId: callback.CheckoutRequestID,
+      merchantRequestId: callback.MerchantRequestID || null,
+      resultCode: Number(callback.ResultCode),
+      payload: callbackBody,
+      status: "received",
+      attempts: 0,
+      retryable: true,
+      receivedAt: FieldValue.serverTimestamp(),
+      processedAt: null,
+      processingError: null,
+      nextRetryAt: Timestamp.now(),
+    });
   });
 
   return callbackRef;
+}
+
+// --------------------------------------------------
+// PROCESS A STORED CALLBACK
+// --------------------------------------------------
+
+async function processStoredCallback(callbackRef) {
+  const callbackSnap = await callbackRef.get();
+
+  if (!callbackSnap.exists) {
+    throw new Error("Callback inbox record not found.");
+  }
+
+  const callbackRecord = callbackSnap.data();
+
+  if (callbackRecord.status === "processed") {
+    return "duplicate";
+  }
+
+  if (callbackRecord.retryable === false) {
+    return "needs_reconciliation";
+  }
+
+  const callback = callbackRecord.payload?.Body?.stkCallback;
+
+  if (!callback?.CheckoutRequestID) {
+    throw new Error("Stored callback has no Checkout Request ID.");
+  }
+
+  const checkoutRequestId = callback.CheckoutRequestID;
+  const resultCode = Number(callback.ResultCode);
+  const metadata = getCallbackMetadata(callbackRecord.payload);
+
+  const paymentQuery = await db
+    .collection(PAYMENTS)
+    .where("checkoutRequestId", "==", checkoutRequestId)
+    .limit(1)
+    .get();
+
+  if (paymentQuery.empty) {
+    throw new Error(
+      "Matching payment not found yet. Callback will be retried.",
+    );
+  }
+
+  const paymentRef = paymentQuery.docs[0].ref;
+
+  const processingResult = await db.runTransaction(async (transaction) => {
+    const paymentSnap = await transaction.get(paymentRef);
+
+    if (!paymentSnap.exists) {
+      throw new Error("Payment record not found.");
+    }
+
+    const payment = paymentSnap.data();
+
+    if (payment.checkoutRequestId !== checkoutRequestId) {
+      throw new Error("Checkout Request ID mismatch.");
+    }
+
+    if (!payment.bookingId) {
+      throw new Error("Payment has no associated booking.");
+    }
+
+    const bookingRef = db.collection(BOOKINGS).doc(payment.bookingId);
+    const bookingSnap = await transaction.get(bookingRef);
+
+    if (!bookingSnap.exists) {
+      throw new Error("Associated booking not found.");
+    }
+
+    const booking = bookingSnap.data();
+
+    if (payment.processedCallbackId === callbackRef.id) {
+      return "duplicate";
+    }
+
+    // A real callback must never overwrite sandbox mock evidence.
+    if (payment.sandboxMock?.enabled === true) {
+      return "needs_reconciliation";
+    }
+
+    // Protect independently verified payment evidence.
+    if (payment.safaricomVerification?.confirmed === true) {
+      return "needs_reconciliation";
+    }
+
+    if (["verified", "rejected"].includes(payment.status)) {
+      return "needs_reconciliation";
+    }
+
+    if (
+      payment.status === "awaiting_verification" &&
+      payment.processedCallbackId
+    ) {
+      return "needs_reconciliation";
+    }
+
+    if (payment.status === "failed") {
+      return "needs_reconciliation";
+    }
+
+    if (
+      booking.status !== "awaiting_payment" &&
+      booking.status !== "awaiting_verification"
+    ) {
+      return "needs_reconciliation";
+    }
+
+    if (
+      !Array.isArray(booking.seatIds) ||
+      booking.seatIds.length === 0 ||
+      new Set(booking.seatIds).size !== booking.seatIds.length ||
+      booking.seatIds.some(
+        (seatId) => typeof seatId !== "string" || !seatId.trim(),
+      )
+    ) {
+      return "needs_reconciliation";
+    }
+
+    const lockRefs = booking.seatIds.map((seatId) =>
+      db.collection(SEAT_LOCKS).doc(makeSeatLockId(booking.matchId, seatId)),
+    );
+
+    const lockSnapshots = [];
+
+    for (const lockRef of lockRefs) {
+      lockSnapshots.push(await transaction.get(lockRef));
+    }
+
+    // --------------------------------------------------
+    // SUCCESSFUL CALLBACK
+    // --------------------------------------------------
+
+    if (resultCode === 0) {
+      const amount = Number(metadata.Amount);
+      const phone = normalizePhoneNumber(metadata.PhoneNumber);
+      const expectedPhone = normalizePhoneNumber(payment.phoneNumber);
+
+      const receipt =
+        typeof metadata.MpesaReceiptNumber === "string"
+          ? metadata.MpesaReceiptNumber.trim()
+          : "";
+
+      if (
+        !Number.isSafeInteger(amount) ||
+        amount <= 0 ||
+        amount !== payment.amount ||
+        amount !== booking.totalAmount ||
+        !phone ||
+        !expectedPhone ||
+        phone !== expectedPhone ||
+        !receipt
+      ) {
+        return "needs_reconciliation";
+      }
+
+      for (let index = 0; index < lockSnapshots.length; index++) {
+        const lockSnap = lockSnapshots[index];
+
+        if (!lockSnap.exists) {
+          return "needs_reconciliation";
+        }
+
+        const lock = lockSnap.data();
+
+        if (
+          lock.bookingId !== payment.bookingId ||
+          lock.customerId !== payment.customerId ||
+          lock.matchId !== booking.matchId ||
+          lock.seatId !== booking.seatIds[index] ||
+          !["payment_pending", "payment_initiating"].includes(lock.status)
+        ) {
+          return "needs_reconciliation";
+        }
+      }
+
+      transaction.update(paymentRef, {
+        status: "awaiting_verification",
+        callbackResultCode: resultCode,
+        callbackResult: callback.ResultDesc || null,
+        mpesaReceiptNumber: receipt,
+        transactionAmount: amount,
+        transactionPhone: phone,
+        transactionDate: metadata.TransactionDate ?? null,
+        processedCallbackId: callbackRef.id,
+        callbackReceivedAt: FieldValue.serverTimestamp(),
+        reconciliationRequired: false,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      transaction.update(bookingRef, {
+        status: "awaiting_verification",
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      return "processed";
+    }
+
+    // --------------------------------------------------
+    // UNSUCCESSFUL CALLBACK
+    // --------------------------------------------------
+
+    // IMPORTANT:
+    // Do not automatically fail the payment or release seats here.
+    // The callback endpoint does not independently authenticate
+    // the sender. Preserve the booking and locks for investigation.
+
+    transaction.update(paymentRef, {
+      callbackResultCode: resultCode,
+      callbackResult:
+        callback.ResultDesc || "Callback reported an unsuccessful payment.",
+      callbackReceivedAt: FieldValue.serverTimestamp(),
+      reconciliationRequired: true,
+      callbackNeedsManualReview: true,
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+
+    return "needs_reconciliation";
+  });
+
+  // --------------------------------------------------
+  // UPDATE CALLBACK INBOX RECORD
+  // --------------------------------------------------
+
+  await callbackRef.update({
+    status:
+      processingResult === "needs_reconciliation"
+        ? "pending_reconciliation"
+        : "processed",
+
+    processingError:
+      processingResult === "needs_reconciliation"
+        ? "Payment and booking records require manual investigation."
+        : null,
+
+    processingNote: processingResult,
+    retryable: false,
+    processedAt: FieldValue.serverTimestamp(),
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+
+  return processingResult;
+}
+
+// --------------------------------------------------
+// RETRY CALLBACK INBOX
+// --------------------------------------------------
+
+let callbackWorkerRunning = false;
+
+async function retryPendingCallbacks() {
+  if (callbackWorkerRunning) return;
+
+  callbackWorkerRunning = true;
+
+  try {
+    // Only retrieve retryable records, ordered by their next retry time.
+    // Successfully processed and manually flagged records are excluded.
+    const snapshot = await db
+      .collection(CALLBACKS)
+      .where("retryable", "==", true)
+      .orderBy("nextRetryAt", "asc")
+      .limit(CALLBACK_BATCH_SIZE)
+      .get();
+
+    const now = Date.now();
+
+    for (const doc of snapshot.docs) {
+      const record = doc.data();
+
+      if (!["received", "pending_reconciliation"].includes(record.status)) {
+        continue;
+      }
+
+      const nextRetry = toDate(record.nextRetryAt);
+
+      if (nextRetry && nextRetry.getTime() > now) {
+        continue;
+      }
+
+      try {
+        await processStoredCallback(doc.ref);
+      } catch (error) {
+        const attempts = Number(record.attempts || 0) + 1;
+
+        const delay = Math.min(
+          CALLBACK_RETRY_MS * Math.pow(2, Math.min(attempts - 1, 5)),
+          15 * 60 * 1000,
+        );
+
+        await doc.ref.update({
+          status: "pending_reconciliation",
+          attempts,
+          retryable: true,
+          processingError: error.message,
+          nextRetryAt: Timestamp.fromMillis(Date.now() + delay),
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        console.error("Callback retry failed:", {
+          callbackId: doc.id,
+          attempts,
+          error: error.message,
+        });
+      }
+    }
+  } catch (error) {
+    console.error("Callback retry worker error:", error.message);
+  } finally {
+    callbackWorkerRunning = false;
+  }
 }
 
 // --------------------------------------------------
@@ -264,11 +751,123 @@ async function storeMpesaCallback(callbackBody) {
 // --------------------------------------------------
 
 app.get("/", (req, res) => {
-  res.json({
+  return res.json({
     success: true,
     message: "MATCHDAY backend is running.",
     environment: MPESA_ENV,
   });
+});
+
+// --------------------------------------------------
+// CUSTOMER: VIEW OWN TICKETS
+// --------------------------------------------------
+
+app.get("/api/customer/tickets", verifyFirebaseToken, async (req, res) => {
+  try {
+    const customerId = req.user.uid;
+
+    // Never accept a customer ID from the browser.
+    const ticketSnapshot = await db
+      .collection(TICKETS)
+      .where("customerId", "==", customerId)
+      .get();
+
+    const bookingIds = [
+      ...new Set(
+        ticketSnapshot.docs.map((doc) => doc.data().bookingId).filter(Boolean),
+      ),
+    ];
+
+    const paymentSnapshots = await Promise.all(
+      bookingIds.map((bookingId) =>
+        db
+          .collection(PAYMENTS)
+          .where("bookingId", "==", bookingId)
+          .where("customerId", "==", customerId)
+          .limit(1)
+          .get(),
+      ),
+    );
+
+    const paymentsByBooking = new Map();
+
+    paymentSnapshots.forEach((snapshot) => {
+      if (!snapshot.empty) {
+        const doc = snapshot.docs[0];
+
+        paymentsByBooking.set(doc.data().bookingId, doc.data());
+      }
+    });
+
+    const tickets = ticketSnapshot.docs.map((doc) => {
+      const ticket = doc.data();
+
+      return serializeTicket(
+        {
+          ...ticket,
+          ticketId: ticket.ticketId || doc.id,
+        },
+        paymentsByBooking.get(ticket.bookingId),
+      );
+    });
+
+    tickets.sort(
+      (a, b) =>
+        new Date(b.createdAt || 0).getTime() -
+        new Date(a.createdAt || 0).getTime(),
+    );
+
+    return res.json({
+      success: true,
+      tickets,
+      total: tickets.length,
+    });
+  } catch (error) {
+    console.error("Customer tickets error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve your tickets.",
+    });
+  }
+});
+
+// --------------------------------------------------
+// CUSTOMER: VIEW OWN PAYMENTS
+// --------------------------------------------------
+
+app.get("/api/customer/payments", verifyFirebaseToken, async (req, res) => {
+  try {
+    const customerId = req.user.uid;
+
+    const snapshot = await db
+      .collection(PAYMENTS)
+      .where("customerId", "==", customerId)
+      .get();
+
+    const payments = snapshot.docs.map((doc) =>
+      serializePayment(doc.data(), doc.id),
+    );
+
+    payments.sort(
+      (a, b) =>
+        new Date(b.createdAt || 0).getTime() -
+        new Date(a.createdAt || 0).getTime(),
+    );
+
+    return res.json({
+      success: true,
+      payments,
+      total: payments.length,
+    });
+  } catch (error) {
+    console.error("Customer payments error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve your payment history.",
+    });
+  }
 });
 
 // --------------------------------------------------
@@ -277,9 +876,8 @@ app.get("/", (req, res) => {
 
 app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
   try {
-    const { matchId, stadiumId, seatIds } = req.body;
+    const { matchId, stadiumId, seatIds } = req.body || {};
 
-    // 1. Validate booking input
     if (
       typeof matchId !== "string" ||
       !matchId.trim() ||
@@ -305,7 +903,6 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
       });
     }
 
-    // 2. Retrieve match and stadium
     const matchRef = db.collection("matches").doc(matchId);
     const stadiumRef = db.collection("stadiums").doc(stadiumId);
 
@@ -324,7 +921,6 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
     const match = matchSnap.data();
     const stadium = stadiumSnap.data();
 
-    // 3. Validate match
     if (match.status !== "scheduled") {
       return res.status(400).json({
         success: false,
@@ -350,7 +946,6 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
       });
     }
 
-    // 4. Validate stadium seating configuration
     const layout = stadium.seatLayout || {};
 
     if (
@@ -365,7 +960,6 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
       });
     }
 
-    // 5. Validate selected seats and calculate server-side price
     const seatDetails = seatIds.map((seatId) =>
       parseStandSeat(stadium, seatId),
     );
@@ -382,7 +976,6 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
       });
     }
 
-    // 6. Prepare Firestore references
     const bookingRef = db.collection(BOOKINGS).doc();
     const paymentRef = db.collection(PAYMENTS).doc();
 
@@ -391,20 +984,15 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
     );
 
     const now = Date.now();
-
     const holdExpiry = Timestamp.fromMillis(now + HOLD_MINUTES * 60 * 1000);
 
-    // 7. Create booking, payment and seat locks atomically
     await db.runTransaction(async (transaction) => {
       const lockSnapshots = [];
 
-      // READ ALL LOCKS FIRST
       for (const lockRef of lockRefs) {
-        const lockSnap = await transaction.get(lockRef);
-        lockSnapshots.push(lockSnap);
+        lockSnapshots.push(await transaction.get(lockRef));
       }
 
-      // VALIDATE ALL LOCKS
       for (const lockSnap of lockSnapshots) {
         if (!lockSnap.exists) continue;
 
@@ -422,44 +1010,38 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
         }
 
         if (lock.status === "held") {
-          if (lock.expiresAt && lock.expiresAt.toMillis() > now) {
+          const expiry = toDate(lock.expiresAt);
+
+          if (expiry && expiry.getTime() > now) {
             throw new Error(
               "One or more selected seats are currently reserved.",
             );
           }
 
-          // An expired hold can be replaced.
           continue;
         }
 
-        // Reject unexpected or incomplete lock states.
         throw new Error(
           "One or more seats have an invalid reservation status.",
         );
       }
 
-      // ALL READS ARE COMPLETE. WRITES BEGIN HERE.
-
-      // CREATE BOOKING
       transaction.set(bookingRef, {
         bookingId: bookingRef.id,
         customerId: req.user.uid,
         customerEmail: req.user.email,
         matchId,
         stadiumId,
-
         match: {
           homeTeam: match.homeTeam || null,
           awayTeam: match.awayTeam || null,
           date: match.date || null,
           time: match.time || null,
         },
-
         stadium: {
           name: stadium.name || null,
           location: stadium.location || null,
         },
-
         seats: seatDetails,
         seatIds,
         totalAmount,
@@ -469,7 +1051,6 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
         updatedAt: FieldValue.serverTimestamp(),
       });
 
-      // CREATE PAYMENT
       transaction.set(paymentRef, {
         paymentId: paymentRef.id,
         bookingId: bookingRef.id,
@@ -485,7 +1066,6 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
         updatedAt: FieldValue.serverTimestamp(),
       });
 
-      // HOLD SELECTED SEATS
       lockRefs.forEach((lockRef, index) => {
         transaction.set(lockRef, {
           matchId,
@@ -499,7 +1079,6 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
       });
     });
 
-    // 8. Return booking information
     return res.status(201).json({
       success: true,
       message: "Booking created. Continue to M-Pesa payment.",
@@ -513,7 +1092,12 @@ app.post("/api/bookings/create", verifyFirebaseToken, async (req, res) => {
   } catch (error) {
     console.error("Booking creation error:", error.message);
 
-    return res.status(409).json({
+    const clientError =
+      /already been sold|being paid for|currently reserved|invalid reservation status|Invalid seat|Invalid stand|Invalid row|Invalid price|Invalid seat number/.test(
+        error.message,
+      );
+
+    return res.status(clientError ? 409 : 500).json({
       success: false,
       message: error.message || "Unable to create booking.",
     });
@@ -528,19 +1112,11 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
   let paymentRef = null;
   let bookingRef = null;
   let initiationClaimed = false;
+  let safaricomAccepted = false;
+  let checkoutRequestId = null;
+  let merchantRequestId = null;
 
   try {
-    // --------------------------------------------------
-    // 1. VALIDATE M-PESA CONFIGURATION
-    // --------------------------------------------------
-
-    if (!["sandbox", "production"].includes(MPESA_ENV)) {
-      return res.status(500).json({
-        success: false,
-        message: "Invalid M-Pesa environment configuration.",
-      });
-    }
-
     const shortcode = process.env.MPESA_SHORTCODE;
     const passkey = process.env.MPESA_PASSKEY;
     const callbackUrl = process.env.MPESA_CALLBACK_URL;
@@ -552,18 +1128,25 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
       });
     }
 
-    if (!callbackUrl.startsWith("https://")) {
+    let parsedCallbackUrl;
+
+    try {
+      parsedCallbackUrl = new URL(callbackUrl);
+    } catch {
+      return res.status(500).json({
+        success: false,
+        message: "M-Pesa callback URL is invalid.",
+      });
+    }
+
+    if (parsedCallbackUrl.protocol !== "https:") {
       return res.status(500).json({
         success: false,
         message: "The M-Pesa callback URL must use HTTPS.",
       });
     }
 
-    // --------------------------------------------------
-    // 2. VALIDATE REQUEST
-    // --------------------------------------------------
-
-    const { bookingId, phoneNumber } = req.body;
+    const { bookingId, phoneNumber } = req.body || {};
 
     if (typeof bookingId !== "string" || !bookingId.trim()) {
       return res.status(400).json({
@@ -580,10 +1163,6 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
         message: "Enter a valid Kenyan M-Pesa phone number.",
       });
     }
-
-    // --------------------------------------------------
-    // 3. FIND AND VERIFY BOOKING
-    // --------------------------------------------------
 
     bookingRef = db.collection(BOOKINGS).doc(bookingId);
 
@@ -620,23 +1199,12 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
 
     paymentRef = paymentQuery.docs[0].ref;
 
-    // --------------------------------------------------
-    // 4. GET DARAJA ACCESS TOKEN
-    // Do this before claiming the booking so a token
-    // failure does not unnecessarily lock the seats.
-    // --------------------------------------------------
-
     const accessToken = await getAccessToken();
     const timestamp = generateTimestamp();
 
     const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString(
       "base64",
     );
-
-    // --------------------------------------------------
-    // 5. CLAIM PAYMENT INITIATION TRANSACTIONALLY
-    // IMPORTANT: READ ALL DOCUMENTS BEFORE ANY WRITES.
-    // --------------------------------------------------
 
     let amount;
 
@@ -650,9 +1218,11 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
 
       const freshBooking = freshBookingSnap.data();
       const freshPayment = freshPaymentSnap.data();
+
       if (
         freshPayment.customerId !== req.user.uid ||
-        freshPayment.bookingId !== bookingId
+        freshPayment.bookingId !== bookingId ||
+        freshBooking.customerId !== req.user.uid
       ) {
         throw new Error("Payment ownership validation failed.");
       }
@@ -661,20 +1231,14 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
         throw new Error("Booking and payment amounts do not match.");
       }
 
-      if (freshBooking.customerId !== req.user.uid) {
-        throw new Error("You cannot pay for another customer's booking.");
-      }
-
       if (freshBooking.status !== "awaiting_payment") {
         throw new Error("This booking is not awaiting payment.");
       }
 
-      if (
-        freshPayment.bookingId !== bookingId ||
-        freshPayment.status !== "pending" ||
-        freshPayment.checkoutRequestId
-      ) {
-        throw new Error("An M-Pesa request has already been initiated.");
+      if (freshPayment.status !== "pending" || freshPayment.checkoutRequestId) {
+        throw new Error(
+          "An M-Pesa request has already been initiated. Do not retry it.",
+        );
       }
 
       if (
@@ -691,22 +1255,18 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
         throw new Error("The booking has no reserved seats.");
       }
 
-      // Prepare all seat-lock references.
       const lockRefs = freshBooking.seatIds.map((seatId) =>
         db
           .collection(SEAT_LOCKS)
           .doc(makeSeatLockId(freshBooking.matchId, seatId)),
       );
 
-      // READ ALL LOCKS FIRST.
       const lockSnapshots = [];
 
       for (const lockRef of lockRefs) {
-        const lockSnap = await transaction.get(lockRef);
-        lockSnapshots.push(lockSnap);
+        lockSnapshots.push(await transaction.get(lockRef));
       }
 
-      // Validate every lock before writing anything.
       const now = Date.now();
 
       for (const lockSnap of lockSnapshots) {
@@ -715,27 +1275,24 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
         }
 
         const lock = lockSnap.data();
-
-        if (lock.bookingId !== bookingId || lock.status !== "held") {
-          throw new Error("A seat reservation is no longer valid.");
-        }
+        const expiry = toDate(lock.expiresAt);
 
         if (
-          !lock.expiresAt ||
-          typeof lock.expiresAt.toMillis !== "function" ||
-          lock.expiresAt.toMillis() <= now
+          lock.bookingId !== bookingId ||
+          lock.customerId !== req.user.uid ||
+          lock.status !== "held" ||
+          !expiry ||
+          expiry.getTime() <= now
         ) {
-          throw new Error("Your seat reservation has expired.");
+          throw new Error("A seat reservation is no longer valid.");
         }
       }
-
-      // ALL READS ARE NOW COMPLETE.
-      // We can safely perform transaction writes.
 
       transaction.update(paymentRef, {
         status: "initiating",
         phoneNumber: phone,
         initiationStartedAt: FieldValue.serverTimestamp(),
+        initiationError: null,
         updatedAt: FieldValue.serverTimestamp(),
       });
 
@@ -751,10 +1308,6 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
     });
 
     initiationClaimed = true;
-
-    // --------------------------------------------------
-    // 6. SEND STK PUSH REQUEST TO SAFARICOM
-    // --------------------------------------------------
 
     const stkResponse = await axios.post(
       `${BASE_URL}/mpesa/stkpush/v1/processrequest`,
@@ -780,106 +1333,243 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
       },
     );
 
-    const result = stkResponse.data;
-    console.log("========== SAFARICOM STK PUSH RESPONSE ==========");
-    console.log("Response Code:", result.ResponseCode);
-    console.log("Response Description:", result.ResponseDescription);
-    console.log("Customer Message:", result.CustomerMessage);
-    console.log("Checkout Request ID:", result.CheckoutRequestID);
-    console.log("Merchant Request ID:", result.MerchantRequestID);
-    console.log("=================================================");
+    const result = stkResponse.data || {};
 
-    if (result.ResponseCode !== "0" || !result.CheckoutRequestID) {
-      throw new Error(
-        result.ResponseDescription || "STK Push request was not accepted.",
-      );
-    }
-
-    // --------------------------------------------------
-    // 7. SAVE SAFARICOM REQUEST DETAILS
-    // --------------------------------------------------
-
-    const batch = db.batch();
-
-    batch.update(paymentRef, {
-      status: "pending",
-      checkoutRequestId: result.CheckoutRequestID,
+    console.log("Safaricom STK response:", {
+      responseCode: result.ResponseCode,
+      responseDescription: result.ResponseDescription,
+      checkoutRequestId: result.CheckoutRequestID || null,
       merchantRequestId: result.MerchantRequestID || null,
-      stkRequestedAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
     });
 
-    // The booking remains awaiting_payment.
-    // Seat locks remain protected while payment is pending.
-    const freshBookingSnap = await bookingRef.get();
+    if (String(result.ResponseCode) !== "0" || !result.CheckoutRequestID) {
+      const rejection = new Error(
+        result.ResponseDescription || "Safaricom rejected the STK request.",
+      );
 
-    if (!freshBookingSnap.exists) {
-      throw new Error("Booking could not be found after STK initiation.");
+      rejection.definiteSafaricomRejection = true;
+      throw rejection;
     }
 
-    const freshBooking = freshBookingSnap.data();
+    checkoutRequestId = result.CheckoutRequestID;
+    merchantRequestId = result.MerchantRequestID || null;
+    safaricomAccepted = true;
 
-    for (const seatId of freshBooking.seatIds) {
-      const lockRef = db
-        .collection(SEAT_LOCKS)
-        .doc(makeSeatLockId(freshBooking.matchId, seatId));
+    // Save Safaricom identifiers immediately after acceptance.
+    await paymentRef.update({
+      status: "pending",
+      checkoutRequestId,
+      merchantRequestId,
+      stkRequestedAt: FieldValue.serverTimestamp(),
+      updatedAt: FieldValue.serverTimestamp(),
+      initiationError: null,
+    });
 
-      batch.update(lockRef, {
-        status: "payment_pending",
-        expiresAt: null,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
+    await db.runTransaction(async (transaction) => {
+      const freshPaymentSnap = await transaction.get(paymentRef);
+      const freshBookingSnap = await transaction.get(bookingRef);
 
-    await batch.commit();
+      if (!freshPaymentSnap.exists || !freshBookingSnap.exists) {
+        throw new Error("Payment or booking disappeared after STK acceptance.");
+      }
 
-    // --------------------------------------------------
-    // 8. RETURN SUCCESS RESPONSE
-    // --------------------------------------------------
+      const freshPayment = freshPaymentSnap.data();
+      const freshBooking = freshBookingSnap.data();
+
+      if (
+        freshPayment.checkoutRequestId !== checkoutRequestId ||
+        freshBooking.customerId !== req.user.uid
+      ) {
+        throw new Error("Payment or booking validation failed.");
+      }
+
+      const lockRefs = freshBooking.seatIds.map((seatId) =>
+        db
+          .collection(SEAT_LOCKS)
+          .doc(makeSeatLockId(freshBooking.matchId, seatId)),
+      );
+
+      const lockSnapshots = [];
+
+      for (const lockRef of lockRefs) {
+        lockSnapshots.push(await transaction.get(lockRef));
+      }
+
+      for (const lockSnap of lockSnapshots) {
+        if (!lockSnap.exists) {
+          throw new Error("A seat lock is missing after STK acceptance.");
+        }
+
+        const lock = lockSnap.data();
+
+        if (
+          lock.bookingId !== bookingId ||
+          lock.customerId !== req.user.uid ||
+          !["payment_initiating", "payment_pending"].includes(lock.status)
+        ) {
+          throw new Error("A seat lock changed during STK initiation.");
+        }
+      }
+
+      for (const lockRef of lockRefs) {
+        transaction.update(lockRef, {
+          status: "payment_pending",
+          expiresAt: null,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+      }
+    });
+
+    // Process callbacks that may have arrived before the payment update.
+    void retryPendingCallbacks();
 
     return res.json({
       success: true,
       message: "M-Pesa request submitted. Check your phone.",
       bookingId,
       paymentId: paymentRef.id,
-      checkoutRequestId: result.CheckoutRequestID,
+      checkoutRequestId,
       customerMessage: result.CustomerMessage || null,
     });
   } catch (error) {
-    console.error("========== STK PUSH DIAGNOSTICS ==========");
-    console.error("Error message:", error.message);
-    console.error("Error code:", error.code || "Not provided");
-    console.error("HTTP status:", error.response?.status || "No HTTP response");
-    console.error(
-      "Safaricom response:",
-      error.response?.data || "No response data",
-    );
-    console.error("Error stack:", error.stack);
-    console.error("==========================================");
-
-    // --------------------------------------------------
-    // 9. HANDLE UNCERTAIN INITIATION
-    // --------------------------------------------------
+    console.error("STK Push error:", {
+      message: error.message,
+      code: error.code || null,
+      httpStatus: error.response?.status || null,
+      safaricomResponse: error.response?.data || null,
+    });
 
     if (initiationClaimed && paymentRef) {
       try {
-        await paymentRef.update({
-          status: "initiation_unknown",
-          initiationError: error.message,
-          updatedAt: FieldValue.serverTimestamp(),
-        });
+        if (safaricomAccepted) {
+          await db.runTransaction(async (transaction) => {
+            const latestPaymentSnap = await transaction.get(paymentRef);
+
+            if (!latestPaymentSnap.exists) {
+              throw new Error("Payment record is missing during STK recovery.");
+            }
+
+            const latestPayment = latestPaymentSnap.data();
+
+            const callbackAlreadyProcessed =
+              latestPayment.callbackResultCode !== undefined &&
+              latestPayment.callbackResultCode !== null;
+
+            const paymentAlreadyAdvanced = [
+              "awaiting_verification",
+              "verified",
+              "paid",
+              "completed",
+              "failed",
+              "cancelled",
+              "refunded",
+            ].includes(latestPayment.status);
+
+            if (callbackAlreadyProcessed || paymentAlreadyAdvanced) {
+              console.warn(
+                "STK recovery preserved an already-processed payment:",
+                {
+                  paymentId: paymentRef.id,
+                  status: latestPayment.status,
+                },
+              );
+
+              return;
+            }
+
+            transaction.update(paymentRef, {
+              status: "initiation_unknown",
+              checkoutRequestId:
+                latestPayment.checkoutRequestId || checkoutRequestId,
+              merchantRequestId:
+                latestPayment.merchantRequestId || merchantRequestId,
+              reconciliationRequired: true,
+              initiationError: error.message,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          });
+        } else if (
+          error.definiteSafaricomRejection ||
+          isDefiniteSafaricomRejection(error)
+        ) {
+          await db.runTransaction(async (transaction) => {
+            const paymentSnap = await transaction.get(paymentRef);
+            const bookingSnap = await transaction.get(bookingRef);
+
+            if (!paymentSnap.exists || !bookingSnap.exists) return;
+
+            const payment = paymentSnap.data();
+            const booking = bookingSnap.data();
+
+            if (payment.status !== "initiating") return;
+
+            const lockRefs = booking.seatIds.map((seatId) =>
+              db
+                .collection(SEAT_LOCKS)
+                .doc(makeSeatLockId(booking.matchId, seatId)),
+            );
+
+            const lockSnapshots = [];
+
+            for (const lockRef of lockRefs) {
+              lockSnapshots.push(await transaction.get(lockRef));
+            }
+
+            for (const lockSnap of lockSnapshots) {
+              if (!lockSnap.exists) {
+                throw new Error(
+                  "A seat lock is missing during STK rejection recovery.",
+                );
+              }
+
+              const lock = lockSnap.data();
+
+              if (
+                lock.bookingId !== bookingRef.id ||
+                lock.status !== "payment_initiating"
+              ) {
+                throw new Error(
+                  "A seat lock changed during STK rejection recovery.",
+                );
+              }
+            }
+
+            transaction.update(paymentRef, {
+              status: "failed",
+              initiationError: error.message,
+              failedAt: FieldValue.serverTimestamp(),
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+
+            transaction.update(bookingRef, {
+              status: "payment_failed",
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+
+            for (const lockRef of lockRefs) {
+              transaction.delete(lockRef);
+            }
+          });
+        } else {
+          await paymentRef.update({
+            status: "initiation_unknown",
+            reconciliationRequired: true,
+            initiationError: error.message,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
       } catch (updateError) {
-        console.error(
-          "Could not record STK initiation error:",
-          updateError.message,
-        );
+        console.error("STK recovery update failed:", updateError.message);
       }
     }
 
-    return res.status(500).json({
+    return res.status(502).json({
       success: false,
-      message:
-        "The payment request could not be confirmed. Do not retry immediately; the payment requires reconciliation.",
+      message: safaricomAccepted
+        ? "Safaricom accepted the request, but MATCHDAY could not complete its local update. Do not retry. The payment is being preserved for reconciliation."
+        : "The payment request could not be confirmed. Do not retry immediately; investigate its status first.",
+      checkoutRequestId,
+      merchantRequestId,
     });
   }
 });
@@ -889,298 +1579,52 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
 // --------------------------------------------------
 
 app.post("/api/mpesa/callback", async (req, res) => {
-  let callbackRef = null;
-  let checkoutRequestId = null;
-
-  // --------------------------------------------------
-  // 1. STORE CALLBACK BEFORE PROCESSING
-  // --------------------------------------------------
+  let callbackRef;
 
   try {
     callbackRef = await storeMpesaCallback(req.body);
 
-    const callback = req.body?.Body?.stkCallback;
-    checkoutRequestId = callback?.CheckoutRequestID || null;
-
     console.log("M-Pesa callback stored:", callbackRef.id);
   } catch (error) {
-    console.error("Could not store M-Pesa callback:", error.message);
+    console.error("Callback storage failed:", error.message);
 
-    // No durable callback record exists.
     return res.status(500).json({
       ResultCode: 1,
       ResultDesc: "Callback storage failed.",
     });
   }
 
-  // From this point onward, the original callback is safely stored.
-  // Processing failures must not erase that record.
+  // The callback is durable. Safaricom can be acknowledged even if
+  // processing fails because the retry worker can process it later.
 
   try {
-    const callback = req.body?.Body?.stkCallback;
-
-    // --------------------------------------------------
-    // 2. VALIDATE CALLBACK DATA
-    // --------------------------------------------------
-
-    if (!callback?.CheckoutRequestID || callback.ResultCode === undefined) {
-      await callbackRef.update({
-        status: "pending_reconciliation",
-        processingError: "Missing CheckoutRequestID or ResultCode.",
-        retryable: true,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-      return res.json({
-        ResultCode: 0,
-        ResultDesc: "Callback stored for reconciliation.",
-      });
-    }
-    const resultCode = Number(callback.ResultCode);
-
-    if (!Number.isFinite(resultCode)) {
-      await callbackRef.update({
-        status: "pending_reconciliation",
-        processingError: "Invalid callback ResultCode.",
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-      return res.json({
-        ResultCode: 0,
-        ResultDesc: "Callback stored for reconciliation.",
-      });
-    }
-
-    const metadata = getCallbackMetadata(req.body);
-
-    // --------------------------------------------------
-    // 3. FIND MATCHING PAYMENT
-    // --------------------------------------------------
-
-    const paymentQuery = await db
-      .collection(PAYMENTS)
-      .where("checkoutRequestId", "==", checkoutRequestId)
-      .limit(1)
-      .get();
-
-    if (paymentQuery.empty) {
-      console.error("No payment found for stored callback:", checkoutRequestId);
-
-      await callbackRef.update({
-        status: "pending_reconciliation",
-        processingError:
-          "No matching payment found. The callback may have arrived before the payment request was saved.",
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-      return res.json({
-        ResultCode: 0,
-        ResultDesc: "Callback stored for reconciliation.",
-      });
-    }
-
-    const paymentRef = paymentQuery.docs[0].ref;
-
-    // --------------------------------------------------
-    // 4. PROCESS PAYMENT TRANSACTIONALLY
-    // --------------------------------------------------
-
-    const processingResult = await db.runTransaction(async (transaction) => {
-      const paymentSnap = await transaction.get(paymentRef);
-
-      if (!paymentSnap.exists) {
-        throw new Error("Payment record not found.");
-      }
-
-      const payment = paymentSnap.data();
-
-      if (payment.checkoutRequestId !== checkoutRequestId) {
-        throw new Error("Payment request ID mismatch.");
-      }
-
-      if (!payment.bookingId) {
-        throw new Error("Payment has no associated booking.");
-      }
-
-      const bookingRef = db.collection(BOOKINGS).doc(payment.bookingId);
-
-      const bookingSnap = await transaction.get(bookingRef);
-
-      if (!bookingSnap.exists) {
-        throw new Error("Associated booking not found.");
-      }
-
-      const booking = bookingSnap.data();
-
-      // --------------------------------------------------
-      // 5. HANDLE ALREADY-PROCESSED PAYMENTS
-      // --------------------------------------------------
-
-      const terminalStatuses = [
-        "awaiting_verification",
-        "verified",
-        "rejected",
-        "failed",
-      ];
-
-      if (terminalStatuses.includes(payment.status)) {
-        const sameResult = Number(payment.callbackResultCode) === resultCode;
-
-        const sameReceipt =
-          payment.mpesaReceiptNumber === (metadata.MpesaReceiptNumber || null);
-
-        const sameAmount =
-          Number(payment.transactionAmount) === Number(metadata.Amount);
-
-        const samePhone =
-          normalizePhoneNumber(payment.transactionPhone) ===
-          normalizePhoneNumber(metadata.PhoneNumber);
-
-        if (sameResult && sameReceipt && sameAmount && samePhone) {
-          return "duplicate";
-        }
-
-        return "needs_reconciliation";
-      }
-
-      // --------------------------------------------------
-      // 6. SUCCESSFUL PAYMENT CALLBACK
-      // Admin verification is still required.
-      // --------------------------------------------------
-
-      if (resultCode === 0) {
-        // Verify callback amount against both payment and booking.
-        const callbackAmount = Number(metadata.Amount);
-
-        if (
-          !Number.isSafeInteger(callbackAmount) ||
-          callbackAmount <= 0 ||
-          callbackAmount !== booking.totalAmount ||
-          payment.amount !== booking.totalAmount
-        ) {
-          return "needs_reconciliation";
-        }
-
-        // Verify callback phone against the STK Push phone.
-        const callbackPhone = normalizePhoneNumber(metadata.PhoneNumber);
-        const expectedPhone = normalizePhoneNumber(payment.phoneNumber);
-
-        if (
-          !callbackPhone ||
-          !expectedPhone ||
-          callbackPhone !== expectedPhone
-        ) {
-          return "needs_reconciliation";
-        }
-
-        // A successful payment must have a receipt number.
-        const receiptNumber =
-          typeof metadata.MpesaReceiptNumber === "string"
-            ? metadata.MpesaReceiptNumber.trim()
-            : "";
-
-        if (!receiptNumber) {
-          return "needs_reconciliation";
-        }
-
-        transaction.update(paymentRef, {
-          status: "awaiting_verification",
-          callbackResultCode: resultCode,
-          mpesaReceiptNumber: receiptNumber,
-          transactionAmount: callbackAmount,
-          transactionPhone: callbackPhone,
-          transactionDate: metadata.TransactionDate ?? null,
-          callbackResult: callback.ResultDesc || null,
-          callbackReceivedAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-
-        transaction.update(bookingRef, {
-          status: "awaiting_verification",
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-
-        return "processed";
-      }
-
-      // --------------------------------------------------
-      // 7. FAILED PAYMENT CALLBACK
-      // Preserve booking and seat locks until reconciliation.
-      // --------------------------------------------------
-
-      transaction.update(paymentRef, {
-        callbackResultCode: resultCode,
-        callbackResult: callback.ResultDesc || "Payment failure reported.",
-        callbackReceivedAt: FieldValue.serverTimestamp(),
-        reconciliationRequired: true,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-
-      return "needs_reconciliation";
-    });
-
-    // --------------------------------------------------
-    // 8. UPDATE CALLBACK INBOX STATUS
-    // --------------------------------------------------
-
-    if (processingResult === "needs_reconciliation") {
-      await callbackRef.update({
-        status: "pending_reconciliation",
-        processingNote: "Payment outcome requires independent reconciliation.",
-        retryable: true,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    } else {
-      await callbackRef.update({
-        status: "processed",
-        processingNote:
-          processingResult === "duplicate"
-            ? "Duplicate callback delivery; payment was not changed."
-            : null,
-        processedAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-    }
-
-    console.log("M-Pesa callback processing result:", {
-      callbackId: callbackRef.id,
-      checkoutRequestId,
-      result: processingResult,
-    });
-
-    // --------------------------------------------------
-    // 9. ACKNOWLEDGE DURABLY STORED CALLBACK
-    // --------------------------------------------------
-
-    return res.json({
-      ResultCode: 0,
-      ResultDesc: "Callback received and stored.",
-    });
+    await processStoredCallback(callbackRef);
   } catch (error) {
-    console.error("Callback processing error:", error.message);
-
-    // The original payload remains in mpesaCallbacks.
     try {
+      const existingSnap = await callbackRef.get();
+      const existing = existingSnap.exists ? existingSnap.data() : {};
+
+      const attempts = Number(existing.attempts || 0) + 1;
+
       await callbackRef.update({
         status: "pending_reconciliation",
-        processingError: error.message,
+        attempts,
         retryable: true,
+        processingError: error.message,
+        nextRetryAt: Timestamp.fromMillis(Date.now() + CALLBACK_RETRY_MS),
         updatedAt: FieldValue.serverTimestamp(),
       });
     } catch (updateError) {
-      console.error(
-        "Could not update callback inbox status:",
-        updateError.message,
-      );
+      console.error("Unable to queue callback retry:", updateError.message);
     }
 
-    // Acknowledge because the callback is already durably stored.
-    // It can be recovered through reconciliation.
-    return res.json({
-      ResultCode: 0,
-      ResultDesc: "Callback stored for later processing.",
-    });
+    console.error("Callback queued for retry:", error.message);
   }
+
+  return res.json({
+    ResultCode: 0,
+    ResultDesc: "Callback received and stored.",
+  });
 });
 
 // --------------------------------------------------
@@ -1194,7 +1638,6 @@ app.post(
   async (req, res) => {
     try {
       const paymentRef = db.collection(PAYMENTS).doc(req.params.paymentId);
-
       const paymentSnap = await paymentRef.get();
 
       if (!paymentSnap.exists) {
@@ -1213,19 +1656,12 @@ app.post(
         });
       }
 
-      const terminalStatuses = ["verified", "rejected", "failed"];
-
       const queryableStatuses = ["pending", "initiation_unknown", "initiating"];
 
-      const canQuery =
-        !terminalStatuses.includes(payment.status) &&
-        (queryableStatuses.includes(payment.status) ||
-          payment.reconciliationRequired === true);
-
-      if (!canQuery) {
+      if (!queryableStatuses.includes(payment.status)) {
         return res.status(400).json({
           success: false,
-          message: "This payment is not eligible for reconciliation.",
+          message: "This payment is not eligible for STK Query.",
         });
       }
 
@@ -1260,13 +1696,12 @@ app.post(
         },
       );
 
-      console.log("STK QUERY RESPONSE:", {
+      console.log("STK Query response:", {
         responseCode: queryResponse.data.ResponseCode,
         resultCode: queryResponse.data.ResultCode,
         resultDescription: queryResponse.data.ResultDesc,
       });
 
-      // Diagnostic only. Do not automatically verify payment.
       return res.json({
         success: true,
         message: "STK Query completed.",
@@ -1312,18 +1747,29 @@ app.get(
         .where("status", "in", allowedStatuses)
         .get();
 
-      const results = [];
+      const bookingIds = [
+        ...new Set(
+          snapshot.docs.map((doc) => doc.data().bookingId).filter(Boolean),
+        ),
+      ];
 
-      for (const doc of snapshot.docs) {
+      const bookingSnapshots = await Promise.all(
+        bookingIds.map((id) => db.collection(BOOKINGS).doc(id).get()),
+      );
+
+      const bookingsById = new Map();
+
+      bookingSnapshots.forEach((snap) => {
+        if (snap.exists) {
+          bookingsById.set(snap.id, snap.data());
+        }
+      });
+
+      const results = snapshot.docs.map((doc) => {
         const payment = doc.data();
+        const booking = bookingsById.get(payment.bookingId) || null;
 
-        const bookingSnap = payment.bookingId
-          ? await db.collection(BOOKINGS).doc(payment.bookingId).get()
-          : null;
-
-        const booking = bookingSnap?.exists ? bookingSnap.data() : null;
-
-        results.push({
+        return {
           paymentId: doc.id,
           bookingId: payment.bookingId || null,
           customerId: payment.customerId || null,
@@ -1339,44 +1785,43 @@ app.get(
           callbackResultCode: payment.callbackResultCode ?? null,
           callbackResult: payment.callbackResult || null,
           reconciliationRequired: payment.reconciliationRequired === true,
+
+          // Required by the frontend to distinguish the two workflows.
+          sandboxMock: payment.sandboxMock || null,
+          verificationMethod: payment.safaricomVerification?.method || null,
           safaricomVerification: payment.safaricomVerification || null,
+
           initiationStartedAt: payment.initiationStartedAt || null,
           stkRequestedAt: payment.stkRequestedAt || null,
           initiationError: payment.initiationError || null,
 
           booking: booking
             ? {
-              customerName: booking.customerName || null,
-              fullName: booking.fullName || null,
-              customerEmail: booking.customerEmail || null,
-              match: booking.match || null,
-              matchName: booking.matchName || null,
-              stadium: booking.stadium || null,
-              seatIds: booking.seatIds || [],
-              seats: booking.seats || [],
-              totalAmount: booking.totalAmount ?? null,
-              status: booking.status || null,
-            }
+                customerName: booking.customerName || null,
+                fullName: booking.fullName || null,
+                customerEmail: booking.customerEmail || null,
+                match: booking.match || null,
+                matchName: booking.matchName || null,
+                stadium: booking.stadium || null,
+                seatIds: booking.seatIds || [],
+                seats: booking.seats || [],
+                totalAmount: booking.totalAmount ?? null,
+                status: booking.status || null,
+              }
             : null,
-        });
-      }
-
-      // Newest payment activity first.
-      results.sort((a, b) => {
-        const getTime = (value) => {
-          if (!value) return 0;
-          if (typeof value.toMillis === "function") {
-            return value.toMillis();
-          }
-          if (value._seconds) return value._seconds * 1000;
-          return new Date(value).getTime() || 0;
         };
-
-        return (
-          getTime(b.stkRequestedAt || b.initiationStartedAt) -
-          getTime(a.stkRequestedAt || a.initiationStartedAt)
-        );
       });
+
+      const getTime = (value) => {
+        const date = toDate(value);
+        return date ? date.getTime() : 0;
+      };
+
+      results.sort(
+        (a, b) =>
+          getTime(b.stkRequestedAt || b.initiationStartedAt) -
+          getTime(a.stkRequestedAt || a.initiationStartedAt),
+      );
 
       return res.json({
         success: true,
@@ -1405,6 +1850,241 @@ app.get(
 );
 
 // --------------------------------------------------
+// ADMIN: SANDBOX MOCK PAYMENT SIMULATOR
+// --------------------------------------------------
+
+app.post(
+  "/api/admin/payments/:paymentId/mock",
+  verifyFirebaseToken,
+  verifyAdmin,
+  async (req, res) => {
+    try {
+      if (MPESA_ENV !== "sandbox") {
+        return res.status(403).json({
+          success: false,
+          message: "Mock payments are only available in sandbox mode.",
+        });
+      }
+
+      const { outcome } = req.body || {};
+
+      if (!["success", "failed", "cancelled"].includes(outcome)) {
+        return res.status(400).json({
+          success: false,
+          message: "Outcome must be success, failed, or cancelled.",
+        });
+      }
+
+      const paymentRef = db.collection(PAYMENTS).doc(req.params.paymentId);
+
+      const mockReceipt =
+        outcome === "success"
+          ? `TEST-${Date.now()}-${crypto
+              .randomBytes(8)
+              .toString("hex")
+              .toUpperCase()}`
+          : null;
+
+      const transactionDate = new Date();
+
+      const result = await db.runTransaction(async (transaction) => {
+        const paymentSnap = await transaction.get(paymentRef);
+
+        if (!paymentSnap.exists) {
+          throw new Error("Payment not found.");
+        }
+
+        const payment = paymentSnap.data();
+
+        if (
+          !["pending", "initiation_unknown"].includes(payment.status) ||
+          payment.mpesaReceiptNumber ||
+          payment.processedCallbackId ||
+          (payment.callbackResultCode !== undefined &&
+            payment.callbackResultCode !== null) ||
+          payment.safaricomVerification?.confirmed === true ||
+          payment.sandboxMock?.enabled === true
+        ) {
+          throw new Error(
+            "This payment is not eligible for sandbox simulation.",
+          );
+        }
+
+        if (!payment.bookingId) {
+          throw new Error("Payment has no associated booking.");
+        }
+
+        const bookingRef = db.collection(BOOKINGS).doc(payment.bookingId);
+        const bookingSnap = await transaction.get(bookingRef);
+
+        if (!bookingSnap.exists) {
+          throw new Error("Associated booking not found.");
+        }
+
+        const booking = bookingSnap.data();
+
+        if (
+          booking.customerId !== payment.customerId ||
+          !Number.isSafeInteger(payment.amount) ||
+          payment.amount <= 0 ||
+          booking.totalAmount !== payment.amount ||
+          booking.status !== "awaiting_payment"
+        ) {
+          throw new Error("Payment and booking details do not match.");
+        }
+
+        const phone = normalizePhoneNumber(payment.phoneNumber);
+
+        if (!phone) {
+          throw new Error("The payment phone number is invalid.");
+        }
+
+        if (
+          !Array.isArray(booking.seatIds) ||
+          booking.seatIds.length === 0 ||
+          !Array.isArray(booking.seats) ||
+          booking.seats.length !== booking.seatIds.length ||
+          new Set(booking.seatIds).size !== booking.seatIds.length
+        ) {
+          throw new Error("Booking seat information is incomplete.");
+        }
+
+        const lockRefs = booking.seatIds.map((seatId) =>
+          db
+            .collection(SEAT_LOCKS)
+            .doc(makeSeatLockId(booking.matchId, seatId)),
+        );
+
+        const lockSnapshots = [];
+
+        for (const lockRef of lockRefs) {
+          lockSnapshots.push(await transaction.get(lockRef));
+        }
+
+        for (let index = 0; index < lockSnapshots.length; index++) {
+          const lockSnap = lockSnapshots[index];
+
+          if (!lockSnap.exists) {
+            throw new Error("A reserved seat lock is missing.");
+          }
+
+          const lock = lockSnap.data();
+
+          if (
+            lock.bookingId !== payment.bookingId ||
+            lock.customerId !== payment.customerId ||
+            lock.matchId !== booking.matchId ||
+            lock.seatId !== booking.seatIds[index] ||
+            !["payment_pending", "payment_initiating"].includes(lock.status)
+          ) {
+            throw new Error(
+              "A seat lock has inconsistent ownership or status.",
+            );
+          }
+        }
+
+        const mockRecord = {
+          enabled: true,
+          environment: "sandbox",
+          outcome,
+          receiptNumber: mockReceipt,
+          createdBy: req.user.uid,
+          createdAt: FieldValue.serverTimestamp(),
+        };
+
+        if (outcome === "success") {
+          transaction.update(paymentRef, {
+            status: "awaiting_verification",
+            mpesaReceiptNumber: mockReceipt,
+            transactionAmount: payment.amount,
+            transactionPhone: phone,
+            transactionDate: Timestamp.fromDate(transactionDate),
+
+            safaricomVerification: {
+              confirmed: true,
+              receiptNumber: mockReceipt,
+              amount: payment.amount,
+              currency: "KES",
+              method: "sandbox_mock",
+              verificationSource: "matchday_sandbox_simulator",
+              transactionDate: Timestamp.fromDate(transactionDate),
+              verifiedBy: req.user.uid,
+              verifiedAt: FieldValue.serverTimestamp(),
+              note: "Simulated sandbox payment. Not a real M-Pesa transaction.",
+            },
+
+            sandboxMock: mockRecord,
+            reconciliationRequired: false,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+
+          transaction.update(bookingRef, {
+            status: "awaiting_verification",
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+
+          for (const lockRef of lockRefs) {
+            transaction.update(lockRef, {
+              status: "payment_pending",
+              expiresAt: null,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        } else {
+          const failureMessage =
+            outcome === "cancelled"
+              ? "Sandbox simulation: customer cancelled the payment."
+              : "Sandbox simulation: payment failed.";
+
+          transaction.update(paymentRef, {
+            status: "failed",
+            callbackResult: failureMessage,
+            sandboxMock: mockRecord,
+            failedAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+
+          transaction.update(bookingRef, {
+            status: "payment_failed",
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+
+          for (const lockRef of lockRefs) {
+            transaction.delete(lockRef);
+          }
+        }
+
+        return {
+          outcome,
+          receiptNumber: mockReceipt,
+          bookingId: payment.bookingId,
+          amount: payment.amount,
+          phone,
+        };
+      });
+
+      return res.status(200).json({
+        success: true,
+        message:
+          outcome === "success"
+            ? "Sandbox payment simulated. Administrator approval is still required."
+            : `Sandbox payment ${outcome}. Seat reservations released.`,
+        ...result,
+        environment: "sandbox",
+        isMockPayment: true,
+      });
+    } catch (error) {
+      console.error("Sandbox mock payment error:", error.message);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message || "Unable to simulate sandbox payment.",
+      });
+    }
+  },
+);
+
+// --------------------------------------------------
 // ADMIN: RECORD INDEPENDENT SAFARICOM VERIFICATION
 // --------------------------------------------------
 
@@ -1414,16 +2094,20 @@ app.post(
   verifyAdmin,
   async (req, res) => {
     try {
-      const { confirmedInSafaricom, receiptNumber, amount, verificationNote } =
-        req.body || {};
-
-      // 1. Validate administrator confirmation.
+      const {
+        confirmedInSafaricom,
+        receiptNumber,
+        amount,
+        transactionDate,
+        verificationSource,
+        verificationNote,
+      } = req.body || {};
 
       if (confirmedInSafaricom !== true) {
         return res.status(400).json({
           success: false,
           message:
-            "You must confirm that the transaction was found in Safaricom records.",
+            "Confirm that the transaction was found in Safaricom records.",
         });
       }
 
@@ -1442,6 +2126,26 @@ app.post(
       }
 
       if (
+        !["safaricom_statement", "safaricom_portal"].includes(
+          verificationSource,
+        )
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Select a valid Safaricom verification source.",
+        });
+      }
+
+      const parsedTransactionDate = toDate(transactionDate);
+
+      if (!parsedTransactionDate) {
+        return res.status(400).json({
+          success: false,
+          message: "A valid Safaricom transaction date is required.",
+        });
+      }
+
+      if (
         typeof verificationNote !== "string" ||
         verificationNote.trim().length < 5
       ) {
@@ -1452,12 +2156,31 @@ app.post(
       }
 
       const confirmedReceipt = receiptNumber.trim();
-      const paymentRef = db.collection(PAYMENTS).doc(req.params.paymentId);
+      const paymentId = req.params.paymentId;
+
+      // This catches receipts already associated with older payment records.
+      const receiptQuery = await db
+        .collection(PAYMENTS)
+        .where("mpesaReceiptNumber", "==", confirmedReceipt)
+        .limit(2)
+        .get();
+
+      if (receiptQuery.docs.some((doc) => doc.id !== paymentId)) {
+        return res.status(409).json({
+          success: false,
+          message:
+            "This M-Pesa receipt is already associated with another payment.",
+        });
+      }
+
+      const paymentRef = db.collection(PAYMENTS).doc(paymentId);
+      const receiptClaimRef = db
+        .collection(RECEIPT_CLAIMS)
+        .doc(makeReceiptClaimId(confirmedReceipt));
 
       const result = await db.runTransaction(async (transaction) => {
-        // 2. Read payment.
-
         const paymentSnap = await transaction.get(paymentRef);
+        const receiptClaimSnap = await transaction.get(receiptClaimRef);
 
         if (!paymentSnap.exists) {
           throw new Error("Payment not found.");
@@ -1465,20 +2188,40 @@ app.post(
 
         const payment = paymentSnap.data();
 
-        if (payment.status !== "awaiting_verification") {
+        // Never convert sandbox evidence into manual Safaricom evidence.
+        if (
+          payment.sandboxMock?.enabled === true ||
+          payment.safaricomVerification?.method === "sandbox_mock"
+        ) {
           throw new Error(
-            "Only payments awaiting verification can be reconciled.",
+            "Sandbox mock payments cannot use manual Safaricom reconciliation.",
           );
+        }
+
+        const recoverableStatuses = [
+          "pending",
+          "initiation_unknown",
+          "awaiting_verification",
+        ];
+
+        if (!recoverableStatuses.includes(payment.status)) {
+          throw new Error("This payment is not eligible for reconciliation.");
         }
 
         if (!payment.bookingId) {
           throw new Error("Payment has no associated booking.");
         }
 
-        // 3. Read associated booking.
+        if (
+          receiptClaimSnap.exists &&
+          receiptClaimSnap.data().paymentId !== paymentId
+        ) {
+          throw new Error(
+            "This M-Pesa receipt has already been assigned to another payment.",
+          );
+        }
 
         const bookingRef = db.collection(BOOKINGS).doc(payment.bookingId);
-
         const bookingSnap = await transaction.get(bookingRef);
 
         if (!bookingSnap.exists) {
@@ -1487,43 +2230,111 @@ app.post(
 
         const booking = bookingSnap.data();
 
-        if (booking.status !== "awaiting_verification") {
-          throw new Error("Booking is not awaiting payment verification.");
-        }
-
-        // 4. Check the submitted details against stored records.
-
         if (
-          !payment.mpesaReceiptNumber ||
-          confirmedReceipt !== payment.mpesaReceiptNumber
+          booking.customerId !== payment.customerId ||
+          booking.totalAmount !== payment.amount ||
+          booking.totalAmount !== amount
         ) {
           throw new Error(
-            "The confirmed receipt number does not match the payment callback.",
+            "The payment amount or booking ownership does not match.",
           );
         }
 
         if (
-          amount !== payment.amount ||
-          amount !== payment.transactionAmount ||
-          amount !== booking.totalAmount
+          payment.transactionAmount !== undefined &&
+          payment.transactionAmount !== null &&
+          Number(payment.transactionAmount) !== amount
         ) {
           throw new Error(
-            "The confirmed amount does not match the booking and payment records.",
+            "The confirmed amount conflicts with the callback amount.",
           );
         }
 
-        // 5. Protect existing verification records.
+        if (
+          payment.transactionPhone &&
+          normalizePhoneNumber(payment.transactionPhone) !==
+            normalizePhoneNumber(payment.phoneNumber)
+        ) {
+          throw new Error(
+            "The callback phone number does not match the STK phone number.",
+          );
+        }
+
+        if (
+          payment.mpesaReceiptNumber &&
+          payment.mpesaReceiptNumber !== confirmedReceipt
+        ) {
+          throw new Error(
+            "The confirmed receipt conflicts with the callback receipt.",
+          );
+        }
+
+        if (
+          booking.status !== "awaiting_payment" &&
+          booking.status !== "awaiting_verification"
+        ) {
+          throw new Error(
+            "Booking is not eligible for payment reconciliation.",
+          );
+        }
+
+        if (
+          !Array.isArray(booking.seatIds) ||
+          booking.seatIds.length === 0 ||
+          new Set(booking.seatIds).size !== booking.seatIds.length
+        ) {
+          throw new Error("Booking seat information is incomplete.");
+        }
+
+        const lockRefs = booking.seatIds.map((seatId) =>
+          db
+            .collection(SEAT_LOCKS)
+            .doc(makeSeatLockId(booking.matchId, seatId)),
+        );
+
+        const lockSnapshots = [];
+
+        for (const lockRef of lockRefs) {
+          lockSnapshots.push(await transaction.get(lockRef));
+        }
+
+        for (const lockSnap of lockSnapshots) {
+          if (!lockSnap.exists) {
+            throw new Error(
+              "A seat lock is missing. Manual investigation is required.",
+            );
+          }
+
+          const lock = lockSnap.data();
+
+          if (
+            lock.bookingId !== payment.bookingId ||
+            lock.customerId !== payment.customerId ||
+            !["payment_pending", "payment_initiating"].includes(lock.status)
+          ) {
+            throw new Error(
+              "A seat lock has changed. Manual investigation is required.",
+            );
+          }
+        }
 
         if (payment.safaricomVerification?.confirmed === true) {
           const existing = payment.safaricomVerification;
 
           if (
+            existing.method !== "manual_safaricom_record_check" ||
             existing.receiptNumber !== confirmedReceipt ||
             existing.amount !== amount
           ) {
-            throw new Error(
-              "An existing Safaricom verification record does not match.",
-            );
+            throw new Error("An existing verification record does not match.");
+          }
+
+          if (!receiptClaimSnap.exists) {
+            transaction.create(receiptClaimRef, {
+              receiptNumber: confirmedReceipt,
+              paymentId,
+              createdAt: FieldValue.serverTimestamp(),
+            });
           }
 
           return {
@@ -1532,21 +2343,55 @@ app.post(
           };
         }
 
-        // 6. Record the administrator's verification.
+        // Reserve the receipt atomically to prevent two payments
+        // from claiming the same Safaricom transaction.
+        if (!receiptClaimSnap.exists) {
+          transaction.create(receiptClaimRef, {
+            receiptNumber: confirmedReceipt,
+            paymentId,
+            createdAt: FieldValue.serverTimestamp(),
+          });
+        }
 
         transaction.update(paymentRef, {
+          status: "awaiting_verification",
+          mpesaReceiptNumber: confirmedReceipt,
+          transactionAmount: amount,
+          transactionDate: Timestamp.fromDate(parsedTransactionDate),
+          transactionPhone:
+            payment.transactionPhone ||
+            normalizePhoneNumber(payment.phoneNumber),
+
           safaricomVerification: {
             confirmed: true,
             receiptNumber: confirmedReceipt,
             amount,
             currency: "KES",
             method: "manual_safaricom_record_check",
+            verificationSource,
+            transactionDate: Timestamp.fromDate(parsedTransactionDate),
             verifiedBy: req.user.uid,
             verifiedAt: FieldValue.serverTimestamp(),
             note: verificationNote.trim(),
           },
+
+          reconciliationRequired: false,
+          callbackNeedsManualReview: false,
           updatedAt: FieldValue.serverTimestamp(),
         });
+
+        transaction.update(bookingRef, {
+          status: "awaiting_verification",
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        for (const lockRef of lockRefs) {
+          transaction.update(lockRef, {
+            status: "payment_pending",
+            expiresAt: null,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        }
 
         return {
           alreadyRecorded: false,
@@ -1582,11 +2427,7 @@ app.post(
   verifyAdmin,
   async (req, res) => {
     try {
-      // --------------------------------------------------
-      // 1. VALIDATE ADMIN DECISION
-      // --------------------------------------------------
-
-      const { decision, verificationNote } = req.body;
+      const { decision, verificationNote } = req.body || {};
 
       if (!["approve", "reject"].includes(decision)) {
         return res.status(400).json({
@@ -1605,14 +2446,9 @@ app.post(
         });
       }
 
-      // --------------------------------------------------
-      // 2. GET PAYMENT REFERENCE
-      // --------------------------------------------------
-
       const paymentRef = db.collection(PAYMENTS).doc(req.params.paymentId);
 
       const result = await db.runTransaction(async (transaction) => {
-        // READ PAYMENT.
         const paymentSnap = await transaction.get(paymentRef);
 
         if (!paymentSnap.exists) {
@@ -1627,14 +2463,10 @@ app.post(
 
         const bookingId = payment.bookingId;
 
-        // --------------------------------------------------
-        // 3. CHECK PAYMENT STATUS
-        // --------------------------------------------------
-
         if (payment.status === "verified") {
           if (decision !== "approve") {
             throw new Error(
-              "This payment is already approved and cannot be rejected.",
+              "A successfully verified payment cannot be rejected. Use a separate refund or cancellation process.",
             );
           }
 
@@ -1642,6 +2474,7 @@ app.post(
             alreadyVerified: true,
             decision: "approved",
             bookingId,
+            ticketCount: payment.ticketCount || null,
           };
         }
 
@@ -1650,49 +2483,74 @@ app.post(
         }
 
         if (payment.status !== "awaiting_verification") {
-          throw new Error("Payment is not awaiting admin verification.");
+          throw new Error(
+            "Payment is not awaiting administrator verification.",
+          );
         }
-        // APPROVAL MUST HAVE INDEPENDENT SAFARICOM VERIFICATION.
 
-        if (decision === "approve") {
-          const safaricomVerification = payment.safaricomVerification;
+        const verification = payment.safaricomVerification;
 
+        if (decision === "reject") {
           if (
-            !safaricomVerification ||
-            safaricomVerification.confirmed !== true
-          ) {
-            throw new Error(
-              "Independent Safaricom verification must be completed before approval.",
-            );
-          }
-
-          if (
-            safaricomVerification.receiptNumber !==
+            Number(payment.callbackResultCode) === 0 ||
             payment.mpesaReceiptNumber ||
-            safaricomVerification.amount !== payment.amount ||
-            safaricomVerification.amount !== payment.transactionAmount
+            verification?.confirmed === true
           ) {
             throw new Error(
-              "Safaricom verification details do not match the payment.",
+              "A payment with successful-payment evidence cannot be rejected. Handle refunds or cancellations separately.",
             );
           }
 
-          if (
-            !safaricomVerification.verifiedBy ||
-            !safaricomVerification.verifiedAt
-          ) {
-            throw new Error(
-              "Safaricom verification audit information is incomplete.",
-            );
-          }
+          throw new Error(
+            "This payment cannot be rejected through the successful-payment verification workflow.",
+          );
         }
 
-        // --------------------------------------------------
-        // 4. READ BOOKING
-        // --------------------------------------------------
+        if (!verification || verification.confirmed !== true) {
+          throw new Error(
+            "Independent Safaricom verification is required before approval.",
+          );
+        }
+
+        if (
+          verification.receiptNumber !== payment.mpesaReceiptNumber ||
+          verification.amount !== payment.amount ||
+          verification.amount !== payment.transactionAmount ||
+          !verification.verifiedBy ||
+          !verification.verifiedAt
+        ) {
+          throw new Error(
+            "Safaricom verification details or audit information do not match.",
+          );
+        }
+
+        // Strict verification-method whitelist.
+        if (verification.method === "sandbox_mock") {
+          if (
+            MPESA_ENV !== "sandbox" ||
+            payment.sandboxMock?.enabled !== true ||
+            payment.sandboxMock?.environment !== "sandbox" ||
+            payment.sandboxMock?.outcome !== "success" ||
+            payment.sandboxMock?.receiptNumber !== verification.receiptNumber ||
+            payment.sandboxMock?.createdBy !== verification.verifiedBy
+          ) {
+            throw new Error(
+              "Sandbox mock evidence is invalid or cannot be approved in this environment.",
+            );
+          }
+        } else if (verification.method === "manual_safaricom_record_check") {
+          if (payment.sandboxMock?.enabled === true) {
+            throw new Error(
+              "Sandbox mock evidence cannot be approved as a manual Safaricom transaction.",
+            );
+          }
+        } else {
+          throw new Error(
+            "Unsupported verification method. Use sandbox_mock or manual_safaricom_record_check.",
+          );
+        }
 
         const bookingRef = db.collection(BOOKINGS).doc(bookingId);
-
         const bookingSnap = await transaction.get(bookingRef);
 
         if (!bookingSnap.exists) {
@@ -1701,109 +2559,26 @@ app.post(
 
         const booking = bookingSnap.data();
 
-        if (booking.customerId !== payment.customerId) {
-          throw new Error("Payment and booking customer records do not match.");
-        }
-        if (booking.totalAmount !== payment.amount) {
-          throw new Error("Booking total does not match the payment amount.");
-        }
-
-        if (booking.status !== "awaiting_verification") {
-          throw new Error("Booking is not awaiting payment verification.");
+        if (
+          booking.customerId !== payment.customerId ||
+          booking.totalAmount !== payment.amount ||
+          booking.status !== "awaiting_verification"
+        ) {
+          throw new Error("Booking and payment information do not match.");
         }
 
         if (
           !Array.isArray(booking.seatIds) ||
           booking.seatIds.length === 0 ||
           !Array.isArray(booking.seats) ||
-          booking.seats.length !== booking.seatIds.length
+          booking.seats.length !== booking.seatIds.length ||
+          new Set(booking.seatIds).size !== booking.seatIds.length
         ) {
-          throw new Error(
-            "Booking seat information is incomplete or inconsistent.",
-          );
+          throw new Error("Booking seat information is incomplete.");
         }
-
-        // --------------------------------------------------
-        // 5. PREPARE SEAT-LOCK REFERENCES
-        // --------------------------------------------------
-
-        const lockRefs = booking.seatIds.map((seatId) =>
-          db
-            .collection(SEAT_LOCKS)
-            .doc(makeSeatLockId(booking.matchId, seatId)),
-        );
-
-        const lockSnapshots = [];
-
-        // READ ALL LOCKS BEFORE ANY WRITES.
-        for (const lockRef of lockRefs) {
-          lockSnapshots.push(await transaction.get(lockRef));
-        }
-
-        // --------------------------------------------------
-        // 6. REJECT PAYMENT
-        // --------------------------------------------------
-
-        if (decision === "reject") {
-          // Validate every lock before changing anything.
-          for (let index = 0; index < lockSnapshots.length; index++) {
-            const lockSnap = lockSnapshots[index];
-
-            if (!lockSnap.exists) {
-              throw new Error(
-                "A seat lock is missing. Manual investigation is required before rejection.",
-              );
-            }
-
-            const lock = lockSnap.data();
-
-            if (
-              lock.bookingId !== bookingId ||
-              lock.customerId !== booking.customerId ||
-              lock.matchId !== booking.matchId ||
-              lock.seatId !== booking.seatIds[index] ||
-              lock.status !== "payment_pending"
-            ) {
-              throw new Error(
-                "A seat lock has inconsistent ownership or status. Manual investigation is required.",
-              );
-            }
-          }
-
-          // All locks are verified. Now perform rejection.
-          transaction.update(paymentRef, {
-            status: "rejected",
-            verifiedBy: req.user.uid,
-            verifiedAt: FieldValue.serverTimestamp(),
-            verificationNote: verificationNote.trim(),
-            updatedAt: FieldValue.serverTimestamp(),
-          });
-
-          transaction.update(bookingRef, {
-            status: "rejected",
-            updatedAt: FieldValue.serverTimestamp(),
-          });
-
-          // Delete only the verified locks belonging to this booking.
-          for (const lockRef of lockRefs) {
-            transaction.delete(lockRef);
-          }
-
-          return {
-            decision: "rejected",
-            bookingId,
-            ticketCount: 0,
-          };
-        }
-
-        // --------------------------------------------------
-        // 7. VALIDATE PAYMENT DETAILS BEFORE APPROVAL
-        // --------------------------------------------------
 
         const callbackAmount = Number(payment.transactionAmount);
-
         const callbackPhone = normalizePhoneNumber(payment.transactionPhone);
-
         const expectedPhone = normalizePhoneNumber(payment.phoneNumber);
 
         const receiptNumber =
@@ -1818,27 +2593,26 @@ app.post(
           callbackPhone !== expectedPhone ||
           !receiptNumber
         ) {
-          throw new Error(
-            "Payment details do not match the booking. Investigate the Safaricom transaction before approval.",
-          );
+          throw new Error("Payment details do not match the booking.");
         }
 
-        // IMPORTANT:
-        // The administrator must independently confirm the
-        // transaction using Safaricom payment records.
-        // Matching callback fields alone is not sufficient.
+        const lockRefs = booking.seatIds.map((seatId) =>
+          db
+            .collection(SEAT_LOCKS)
+            .doc(makeSeatLockId(booking.matchId, seatId)),
+        );
 
-        // --------------------------------------------------
-        // 8. VALIDATE ALL SEAT LOCKS
-        // --------------------------------------------------
+        const lockSnapshots = [];
+
+        for (const lockRef of lockRefs) {
+          lockSnapshots.push(await transaction.get(lockRef));
+        }
 
         for (let index = 0; index < lockSnapshots.length; index++) {
           const lockSnap = lockSnapshots[index];
 
           if (!lockSnap.exists) {
-            throw new Error(
-              "A reserved seat lock is missing. Manual investigation is required.",
-            );
+            throw new Error("A reserved seat lock is missing.");
           }
 
           const lock = lockSnap.data();
@@ -1851,144 +2625,217 @@ app.post(
             lock.status !== "payment_pending"
           ) {
             throw new Error(
-              "A seat lock has inconsistent ownership or status. Manual investigation is required.",
+              "A seat lock has inconsistent ownership or status.",
             );
           }
         }
 
-        
-        // --------------------------------------------------
-        // 9. PREPARE TICKET REFERENCES
-        // --------------------------------------------------
-
         const ticketRefs = booking.seats.map((seat, index) =>
-        db.collection(TICKETS).doc(`${bookingId}_${index + 1}`),
-      );
-
-      const ticketSnapshots = [];
-
-      // READ ALL TICKETS BEFORE ANY WRITES.
-      for (const ticketRef of ticketRefs) {
-        ticketSnapshots.push(await transaction.get(ticketRef));
-      }
-
-      if (ticketSnapshots.some((snap) => snap.exists)) {
-        throw new Error(
-          "Ticket records already exist. Manual investigation is required.",
+          db.collection(TICKETS).doc(`${bookingId}_${index + 1}`),
         );
-      }
 
-      // --------------------------------------------------
-      // 10. VALIDATE EACH SEAT AND ITS PRICE
-      // --------------------------------------------------
+        const ticketSnapshots = [];
 
-      for (let index = 0; index < booking.seats.length; index++) {
-        const seat = booking.seats[index];
+        for (const ticketRef of ticketRefs) {
+          ticketSnapshots.push(await transaction.get(ticketRef));
+        }
 
-        if (
-          !seat ||
-          seat.seatId !== booking.seatIds[index] ||
-          !Number.isSafeInteger(seat.price) ||
-          seat.price <= 0
-        ) {
+        if (ticketSnapshots.some((snap) => snap.exists)) {
           throw new Error(
-            "Booking contains invalid seat or pricing information.",
+            "Ticket records already exist. Manual investigation is required.",
           );
         }
-      }
 
-      const ticketTotal = booking.seats.reduce(
-        (total, seat) => total + seat.price,
-        0,
-      );
+        for (let index = 0; index < booking.seats.length; index++) {
+          const seat = booking.seats[index];
 
-      if (ticketTotal !== booking.totalAmount) {
-        throw new Error("Ticket prices do not match the booking total.");
-      }
+          if (
+            !seat ||
+            seat.seatId !== booking.seatIds[index] ||
+            !Number.isSafeInteger(seat.price) ||
+            seat.price <= 0
+          ) {
+            throw new Error(
+              "Booking contains invalid seat or pricing information.",
+            );
+          }
+        }
 
-      // --------------------------------------------------
-      // 11. APPROVE PAYMENT
-      // ALL TRANSACTION READS ARE NOW COMPLETE.
-      // --------------------------------------------------
+        const ticketTotal = booking.seats.reduce(
+          (total, seat) => total + seat.price,
+          0,
+        );
 
-      transaction.update(paymentRef, {
-        status: "verified",
-        verifiedBy: req.user.uid,
-        verifiedAt: FieldValue.serverTimestamp(),
-        verificationNote: verificationNote.trim(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+        if (ticketTotal !== booking.totalAmount) {
+          throw new Error("Ticket prices do not match the booking total.");
+        }
 
-      transaction.update(bookingRef, {
-        status: "confirmed",
-        confirmedAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+        // All transaction reads are complete.
+        // The following writes commit atomically.
 
-      // --------------------------------------------------
-      // 12. CREATE CUSTOMER TICKETS
-      // --------------------------------------------------
-
-      booking.seats.forEach((seat, index) => {
-        transaction.set(ticketRefs[index], {
-          ticketId: ticketRefs[index].id,
-          bookingId,
-          customerId: booking.customerId,
-          matchId: booking.matchId,
-          stadiumId: booking.stadiumId,
-          match: booking.match,
-          stadium: booking.stadium,
-          seat,
-          seatId: seat.seatId,
-          amount: seat.price,
-          currency: "KES",
-          status: "valid",
-          createdAt: FieldValue.serverTimestamp(),
+        transaction.update(paymentRef, {
+          status: "verified",
+          verifiedBy: req.user.uid,
+          verifiedAt: FieldValue.serverTimestamp(),
+          verificationNote: verificationNote.trim(),
+          ticketCount: booking.seats.length,
+          updatedAt: FieldValue.serverTimestamp(),
         });
-      });
 
-      // --------------------------------------------------
-      // 13. MARK SEATS AS PERMANENTLY SOLD
-      // --------------------------------------------------
-
-      lockRefs.forEach((lockRef, index) => {
-        transaction.set(lockRef, {
-          matchId: booking.matchId,
-          seatId: booking.seatIds[index],
-          bookingId,
-          customerId: booking.customerId,
-          status: "sold",
-          soldAt: FieldValue.serverTimestamp(),
-          expiresAt: null,
+        transaction.update(bookingRef, {
+          status: "confirmed",
+          confirmedAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
         });
+
+        booking.seats.forEach((seat, index) => {
+          const qrToken = crypto.randomBytes(32).toString("hex");
+
+          transaction.create(ticketRefs[index], {
+            ticketId: ticketRefs[index].id,
+            bookingId,
+            customerId: booking.customerId,
+            matchId: booking.matchId,
+            stadiumId: booking.stadiumId,
+            match: booking.match,
+            stadium: booking.stadium,
+            seat,
+            seatId: seat.seatId,
+            amount: seat.price,
+            currency: "KES",
+            status: "valid",
+
+            // Unique, unpredictable QR verification token.
+            qrToken,
+
+            createdAt: FieldValue.serverTimestamp(),
+          });
+        });
+
+        lockRefs.forEach((lockRef, index) => {
+          transaction.update(lockRef, {
+            matchId: booking.matchId,
+            seatId: booking.seatIds[index],
+            bookingId,
+            customerId: booking.customerId,
+            status: "sold",
+            soldAt: FieldValue.serverTimestamp(),
+            expiresAt: null,
+            updatedAt: FieldValue.serverTimestamp(),
+          });
+        });
+
+        return {
+          alreadyVerified: false,
+          decision: "approved",
+          bookingId,
+          ticketCount: booking.seats.length,
+        };
       });
 
-      return {
-        decision: "approved",
-        bookingId,
-        ticketCount: booking.seats.length,
-      };
-    });
-
-// --------------------------------------------------
-// 14. RETURN RESULT
-// --------------------------------------------------
-
-return res.json({
-  success: true,
-  message: result.alreadyVerified
-    ? "Payment was already verified."
-    : `Payment ${result.decision} successfully.`,
-  ...result,
-});
+      return res.json({
+        success: true,
+        message: result.alreadyVerified
+          ? "Payment was already verified."
+          : "Payment approved and tickets issued successfully.",
+        ...result,
+      });
     } catch (error) {
-  console.error("Admin verification error:", error.message);
+      console.error("Admin verification error:", error.message);
 
-  return res.status(400).json({
-    success: false,
-    message: error.message || "Unable to verify payment.",
-  });
-}
+      return res.status(400).json({
+        success: false,
+        message: error.message || "Unable to verify payment.",
+      });
+    }
+  },
+);
+// --------------------------------------------------
+// ADMIN: VERIFY AND REDEEM TICKET QR CODE
+// --------------------------------------------------
+
+app.post(
+  "/api/admin/tickets/verify-qr",
+  verifyFirebaseToken,
+  verifyAdmin,
+  async (req, res) => {
+    try {
+      const { qrToken } = req.body || {};
+
+      if (
+        typeof qrToken !== "string" ||
+        !/^[a-f0-9]{64}$/i.test(qrToken)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid ticket QR code.",
+        });
+      }
+
+      const ticketSnapshot = await db
+        .collection(TICKETS)
+        .where("qrToken", "==", qrToken)
+        .limit(1)
+        .get();
+
+      if (ticketSnapshot.empty) {
+        return res.status(404).json({
+          success: false,
+          message: "Ticket not found. QR code is invalid.",
+        });
+      }
+
+      const ticketRef = ticketSnapshot.docs[0].ref;
+
+      const result = await db.runTransaction(async (transaction) => {
+        const ticketSnap = await transaction.get(ticketRef);
+
+        if (!ticketSnap.exists) {
+          throw new Error("Ticket not found.");
+        }
+
+        const ticket = ticketSnap.data();
+
+        if (ticket.status === "used") {
+          throw new Error("This ticket has already been used.");
+        }
+
+        if (ticket.status !== "valid") {
+          throw new Error("This ticket is not valid for entry.");
+        }
+
+        transaction.update(ticketRef, {
+          status: "used",
+          usedAt: FieldValue.serverTimestamp(),
+          usedBy: req.user.uid,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+
+        return {
+          ticketId: ticket.ticketId || ticketSnap.id,
+          bookingId: ticket.bookingId,
+          homeTeam: ticket.match?.homeTeam || null,
+          awayTeam: ticket.match?.awayTeam || null,
+          stadium: ticket.stadium?.name || null,
+          seat: ticket.seat || null,
+          amount: ticket.amount,
+          currency: ticket.currency || "KES",
+        };
+      });
+
+      return res.json({
+        success: true,
+        message: "Ticket verified. Entry approved.",
+        ticket: result,
+      });
+    } catch (error) {
+      console.error("QR verification error:", error.message);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message || "Unable to verify ticket.",
+      });
+    }
   },
 );
 
@@ -1996,7 +2843,16 @@ return res.json({
 // START SERVER
 // --------------------------------------------------
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`MATCHDAY backend running on port ${PORT}`);
   console.log(`M-Pesa environment: ${MPESA_ENV}`);
+
+  // Recover callbacks after server restarts.
+  void retryPendingCallbacks();
+
+  setInterval(() => {
+    void retryPendingCallbacks();
+  }, CALLBACK_RETRY_MS);
 });
+
+module.exports = { app, server };
