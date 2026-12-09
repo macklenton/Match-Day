@@ -32,12 +32,10 @@ export default function CustomerHeader({
 
         <div>
           <p className="text-sm font-bold text-white">
-            Customer Portal
+            Customer Dashboard
           </p>
 
-          <p className="mt-1 text-xs text-slate-500">
-            Home / {activePage?.label || "Overview"}
-          </p>
+          
         </div>
       </div>
 
@@ -45,15 +43,8 @@ export default function CustomerHeader({
 
       <div className="flex items-center gap-4">
 
-        {/* NOTIFICATIONS */}
 
-        <button
-          type="button"
-          className="relative rounded-xl border border-slate-800 p-2.5 text-slate-400 transition hover:text-lime-400"
-          aria-label="Notifications"
-        >
-          <Bell size={19} />
-        </button>
+        
 
         {/* CUSTOMER PROFILE */}
 
@@ -67,9 +58,7 @@ export default function CustomerHeader({
               {profile?.name || "Customer"}
             </p>
 
-            <p className="text-xs text-slate-500">
-              MATCHDAY Fan
-            </p>
+            
           </div>
         </div>
 
