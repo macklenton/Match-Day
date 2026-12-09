@@ -1,3 +1,4 @@
+
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { auth } from "../assets/firebase/firebase";
@@ -25,14 +26,13 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Store the IDs returned by the backend.
   const [bookingId, setBookingId] = useState(null);
   const [paymentId, setPaymentId] = useState(null);
 
   const stadiumName = selectedStadium?.name || "No stadium selected";
 
   // --------------------------------------------------
-  // LOAD STADIUM CONFIGURATION FROM FIRESTORE
+  // LOAD STADIUM AND MATCH-SPECIFIC SEATING CONFIG
   // --------------------------------------------------
 
   useEffect(() => {
@@ -52,6 +52,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
       setError("");
       setStadiumConfig(null);
       setSelectedSeats([]);
+      setSelectedStand("");
       setBookingId(null);
       setPaymentId(null);
 
@@ -68,20 +69,58 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           );
         }
 
-        if (!firestoreStadium.stands?.length) {
-          throw new Error("The stadium has no seating stands configured.");
+        // Prefer match-specific stands when configured.
+        // Older matches continue using the stadium configuration.
+        const effectiveStands =
+          selectedMatch?.stands?.length > 0
+            ? selectedMatch.stands
+            : firestoreStadium.stands;
+
+        const effectiveLayout =
+          selectedMatch?.seatLayout?.rows?.length &&
+          Number(selectedMatch?.seatLayout?.seatsPerRow) > 0
+            ? selectedMatch.seatLayout
+            : firestoreStadium.seatLayout;
+
+        if (!effectiveStands?.length) {
+          throw new Error("No seating stands have been configured.");
         }
 
         if (
-          !firestoreStadium.seatLayout?.rows?.length ||
-          !firestoreStadium.seatLayout?.seatsPerRow
+          !effectiveLayout?.rows?.length ||
+          !Number.isInteger(Number(effectiveLayout.seatsPerRow)) ||
+          Number(effectiveLayout.seatsPerRow) <= 0
         ) {
-          throw new Error("The stadium seating layout is incomplete.");
+          throw new Error("The seating layout is incomplete.");
         }
 
+        const validStands = effectiveStands.filter((stand) => {
+          const price = Number(stand.priceKES ?? stand.price);
+          return stand.id && Number.isSafeInteger(price) && price > 0;
+        });
+
+        if (!validStands.length) {
+          throw new Error(
+            "No valid ticket stands are configured. Check the stand prices.",
+          );
+        }
+
+        const configuration = {
+          ...firestoreStadium,
+          stands: validStands,
+          seatLayout: {
+            rows: effectiveLayout.rows,
+            seatsPerRow: Number(effectiveLayout.seatsPerRow),
+          },
+          configurationSource:
+            selectedMatch?.stands?.length > 0
+              ? "match"
+              : "stadium",
+        };
+
         if (active) {
-          setStadiumConfig(firestoreStadium);
-          setSelectedStand(firestoreStadium.stands[0].id);
+          setStadiumConfig(configuration);
+          setSelectedStand(validStands[0].id);
         }
       } catch (err) {
         console.error("Stadium configuration error:", err);
@@ -101,7 +140,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
     return () => {
       active = false;
     };
-  }, [selectedStadium?.id]);
+  }, [selectedStadium?.id, selectedMatch?.id]);
 
   // --------------------------------------------------
   // RESET SELECTION WHEN MATCH CHANGES
@@ -115,16 +154,41 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   }, [selectedMatch?.id]);
 
   // --------------------------------------------------
-  // STADIUM DATA FROM FIRESTORE
+  // SEATING CONFIGURATION
   // --------------------------------------------------
 
   const stands = stadiumConfig?.stands || [];
   const rows = stadiumConfig?.seatLayout?.rows || [];
   const seatsPerRow = stadiumConfig?.seatLayout?.seatsPerRow || 0;
 
-  const currentStand = stands.find((stand) => stand.id === selectedStand);
+  const currentStand = stands.find(
+    (stand) => stand.id === selectedStand,
+  );
 
-  const getStandPrice = (stand) => Number(stand?.priceKES ?? stand?.price ?? 0);
+  const getStandPrice = (stand) =>
+    Number(stand?.priceKES ?? stand?.price ?? 0);
+
+  // Capacity defaults to the full layout for older documents.
+  const getStandCapacity = (stand) => {
+    const maximumLayoutCapacity = rows.length * seatsPerRow;
+    const configuredCapacity = Number(stand?.capacity);
+
+    if (!Number.isFinite(configuredCapacity)) {
+      return maximumLayoutCapacity;
+    }
+
+    return Math.max(
+      0,
+      Math.min(Math.floor(configuredCapacity), maximumLayoutCapacity),
+    );
+  };
+
+  // Check whether a seat is within the stand's configured capacity.
+  const isSeatWithinCapacity = (stand, rowIndex, seatIndex) => {
+    const seatPosition = rowIndex * seatsPerRow + seatIndex;
+
+    return seatPosition < getStandCapacity(stand);
+  };
 
   // --------------------------------------------------
   // FORMAT PRICE
@@ -159,8 +223,8 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   // SEAT AVAILABILITY
   // --------------------------------------------------
 
-  // The backend is the final authority on seat availability.
-  // This frontend display is still a demonstration.
+  // The backend remains the final authority on seat availability.
+  // This frontend currently demonstrates available/selected seats.
 
   const getSeatStatus = () => "available";
 
@@ -168,10 +232,10 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   // SELECT OR DESELECT A SEAT
   // --------------------------------------------------
 
-  const handleSeatClick = (seatNumber) => {
-    if (bookingLoading) return;
+  const handleSeatClick = (seatNumber, stand = currentStand) => {
+    if (bookingLoading || !stand) return;
 
-    const seatId = `${selectedStand}-${seatNumber}`;
+    const seatId = `${stand.id}-${seatNumber}`;
 
     if (getSeatStatus(seatNumber) !== "available") {
       return;
@@ -185,7 +249,6 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
       return [...previousSeats, seatId];
     });
 
-    // A changed selection must not reuse an old booking.
     setBookingId(null);
     setPaymentId(null);
     setError("");
@@ -200,13 +263,33 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   );
 
   // --------------------------------------------------
+  // GET STAND FROM SEAT ID
+  // --------------------------------------------------
+
+  const getStandFromSeatId = (seatId) => {
+    const separatorIndex = seatId.indexOf("-");
+
+    if (separatorIndex === -1) return null;
+
+    const standId = seatId.slice(0, separatorIndex);
+
+    return stands.find((stand) => stand.id === standId) || null;
+  };
+
+  const getSeatNumberFromId = (seatId) => {
+    const separatorIndex = seatId.indexOf("-");
+
+    return separatorIndex === -1
+      ? ""
+      : seatId.slice(separatorIndex + 1);
+  };
+
+  // --------------------------------------------------
   // CALCULATE TOTAL PRICE
   // --------------------------------------------------
 
-  const totalPrice = selectedSeats.reduce((total, seat) => {
-    const standId = seat.split("-")[0];
-
-    const stand = stands.find((item) => item.id === standId);
+  const totalPrice = selectedSeats.reduce((total, seatId) => {
+    const stand = getStandFromSeatId(seatId);
 
     return total + getStandPrice(stand);
   }, 0);
@@ -215,16 +298,14 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   // PREPARE SEAT DETAILS
   // --------------------------------------------------
 
-  const selectedSeatDetails = selectedSeats.map((seat) => {
-    const [standId, seatNumber] = seat.split("-");
-
-    const stand = stands.find((item) => item.id === standId);
+  const selectedSeatDetails = selectedSeats.map((seatId) => {
+    const stand = getStandFromSeatId(seatId);
 
     return {
-      standId,
+      standId: stand?.id,
       standName: stand?.name || "Unknown Stand",
       category: stand?.category || "Standard",
-      seatNumber,
+      seatNumber: getSeatNumberFromId(seatId),
       price: getStandPrice(stand),
     };
   });
@@ -243,6 +324,11 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
       selectedSeats.length === 0
     ) {
       setError("Please select a match, stadium and at least one seat.");
+      return;
+    }
+
+    if (selectedSeats.some((seatId) => !getStandFromSeatId(seatId))) {
+      setError("One or more selected seats are invalid. Please select again.");
       return;
     }
 
@@ -538,7 +624,9 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           {/* STADIUM LAYOUT */}
 
           <div className="rounded-xl border border-white/10 bg-[#090B10] p-3 sm:p-6">
-            <div className="mb-5 text-center">{renderStandButton("north")}</div>
+            <div className="mb-5 text-center">
+              {renderStandButton("north")}
+            </div>
 
             <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 sm:gap-5">
               {renderStandButton("west")}
@@ -564,7 +652,9 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
               {renderStandButton("east")}
             </div>
 
-            <div className="mt-5 text-center">{renderStandButton("south")}</div>
+            <div className="mt-5 text-center">
+              {renderStandButton("south")}
+            </div>
           </div>
 
           {/* SEAT GRID */}
@@ -580,6 +670,10 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                       {currentStand.category} seating ·{" "}
                       {formatPrice(getStandPrice(currentStand))} per seat
                     </p>
+
+                    <p className="mt-1 text-xs text-gray-500">
+                      Capacity: {getStandCapacity(currentStand)} seats
+                    </p>
                   </div>
 
                   <span className="rounded-lg bg-[#C6F36B]/10 px-3 py-2 text-sm font-bold text-[#C6F36B]">
@@ -589,7 +683,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
 
                 <div className="overflow-x-auto rounded-xl bg-[#090B10] p-4">
                   <div className="mx-auto min-w-[340px] max-w-lg">
-                    {rows.map((row) => (
+                    {rows.map((row, rowIndex) => (
                       <div
                         key={row}
                         className="mb-3 flex items-center justify-center gap-2"
@@ -601,25 +695,44 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
                         {Array.from({ length: seatsPerRow }, (_, index) => {
                           const seatNumber = `${row}${index + 1}`;
                           const seatId = `${selectedStand}-${seatNumber}`;
+
                           const isSelected = selectedSeats.includes(seatId);
+
+                          const withinCapacity = isSeatWithinCapacity(
+                            currentStand,
+                            rowIndex,
+                            index,
+                          );
 
                           return (
                             <button
                               key={seatNumber}
                               type="button"
-                              onClick={() => handleSeatClick(seatNumber)}
-                              disabled={bookingLoading}
-                              title={`Seat ${seatNumber} - ${
-                                isSelected ? "Selected" : "Available"
-                              }`}
-                              aria-label={`Seat ${seatNumber}, ${
-                                isSelected ? "selected" : "available"
-                              }`}
+                              onClick={() =>
+                                handleSeatClick(seatNumber, currentStand)
+                              }
+                              disabled={bookingLoading || !withinCapacity}
+                              title={
+                                withinCapacity
+                                  ? `Seat ${seatNumber} - ${
+                                      isSelected ? "Selected" : "Available"
+                                    }`
+                                  : `Seat ${seatNumber} - Outside configured capacity`
+                              }
+                              aria-label={
+                                withinCapacity
+                                  ? `Seat ${seatNumber}, ${
+                                      isSelected ? "selected" : "available"
+                                    }`
+                                  : `Seat ${seatNumber}, unavailable`
+                              }
                               aria-pressed={isSelected}
                               className={`h-7 w-7 rounded-t-lg rounded-b-sm text-[9px] font-bold transition sm:h-8 sm:w-8 sm:text-[10px] ${
-                                isSelected
-                                  ? "bg-[#60A5FA] text-white ring-2 ring-white"
-                                  : "bg-[#C6F36B] text-[#090B10] hover:scale-110 hover:bg-white"
+                                !withinCapacity
+                                  ? "cursor-not-allowed bg-gray-700 text-gray-500 opacity-30"
+                                  : isSelected
+                                    ? "bg-[#60A5FA] text-white ring-2 ring-white"
+                                    : "bg-[#C6F36B] text-[#090B10] hover:scale-110 hover:bg-white"
                               }`}
                             >
                               {index + 1}
@@ -653,6 +766,11 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             <div className="flex items-center gap-2">
               <span className="h-3 w-3 rounded-sm bg-[#60A5FA]" />
               <span className="text-xs text-gray-400">Selected</span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <span className="h-3 w-3 rounded-sm bg-gray-700" />
+              <span className="text-xs text-gray-400">Outside capacity</span>
             </div>
           </div>
 
