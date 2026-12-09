@@ -3,13 +3,13 @@ import { onAuthStateChanged } from "firebase/auth";
 import { Loader2, ShieldCheck } from "lucide-react";
 
 import { auth } from "../firebase/firebase";
-
+import AdminSidebar from "./admin/AdminSidebar";
 import AdminHeader from "./admin/AdminHeader";
 import AdminAlerts from "./admin/AdminALerts";
 import AdminStats from "./admin/AdminStats";
 import PaymentFilters from "./admin/PaymentFilters";
 import PaymentQueue from "./admin/PaymentQueue";
-
+import MatchManagement from "./admin/MatchManagement";
 // --------------------------------------------------
 // API CONFIGURATION
 // --------------------------------------------------
@@ -47,6 +47,7 @@ export default function AdminDashboard() {
   // Authentication
   const [admin, setAdmin] = useState(null);
   const [authReady, setAuthReady] = useState(false);
+  const [activeSection, setActiveSection] = useState("overview");
 
   // Payment data
   const [payments, setPayments] = useState([]);
@@ -698,50 +699,115 @@ export default function AdminDashboard() {
   // ADMIN DASHBOARD INTERFACE
   // --------------------------------------------------
 
+  
+  // --------------------------------------------------
+  // ADMIN DASHBOARD INTERFACE
+  // --------------------------------------------------
+
   return (
-    <main className="min-h-screen bg-[#090B10] px-4 py-8 md:px-8">
-      <div className="max-w-7xl mx-auto">
-        <AdminHeader
-          refreshing={refreshing}
-          onRefresh={() => loadPayments(true)}
-        />
+    <main className="min-h-screen bg-[#090B10]">
+      <AdminSidebar
+        activeSection={activeSection}
+        onSectionChange={setActiveSection}
+      />
 
-        <AdminAlerts
-          error={error}
-          notice={notice}
-          onClearError={() => setError("")}
-          onClearNotice={() => setNotice("")}
-        />
+      {/* Main dashboard content */}
+      <div className="min-h-screen md:ml-64 px-4 py-8 md:px-8">
+        <div className="max-w-7xl mx-auto">
 
-        <AdminStats counts={counts} />
+          <AdminHeader
+            refreshing={refreshing}
+            onRefresh={() => loadPayments(true)}
+          />
 
-        <PaymentFilters
-          search={search}
-          setSearch={setSearch}
-          statusFilter={statusFilter}
-          setStatusFilter={setStatusFilter}
-        />
+          <AdminAlerts
+            error={error}
+            notice={notice}
+            onClearError={() => setError("")}
+            onClearNotice={() => setNotice("")}
+          />
 
-        <PaymentQueue
-          payments={filteredPayments}
-          busyPayment={busyPayment}
-          queryResults={queryResults}
-          updateDraft={updateDraft}
-          getDraft={getDraft}
-          onQueryStk={queryStk}
-          onMockPayment={mockPayment}
-          onReconcile={reconcilePayment}
-          onApprove={approvePayment}
-          onReject={rejectPayment}
-        />
+          {/* OVERVIEW */}
+          {activeSection === "overview" && (
+            <section>
+              <div className="mb-7">
+                <h2 className="text-2xl font-bold text-white">
+                  Dashboard Overview
+                </h2>
 
-        <footer className="border-t border-[#262E3D] mt-10 pt-6 pb-4">
-          <p className="text-xs text-gray-500 text-center">
-            MATCHDAY Payment Administration · Unresolved payment value is not
-            confirmed revenue.
-          </p>
-        </footer>
+                <p className="text-sm text-gray-400 mt-2">
+                  Monitor your MATCHDAY administration activity.
+                </p>
+              </div>
+
+              <AdminStats counts={counts} />
+            </section>
+          )}
+
+          {/* MATCH MANAGEMENT */}
+          {activeSection === "matches" && (
+            <section>
+              <div className="mb-7">
+                <h2 className="text-2xl font-bold text-white">
+                  Match Management
+                </h2>
+
+                <p className="text-sm text-gray-400 mt-2">
+                  Create, manage and update football matches.
+                </p>
+              </div>
+
+              <MatchManagement />
+            </section>
+          )}
+
+          {/* PAYMENT MANAGEMENT */}
+          {activeSection === "payments" && (
+            <section>
+              <div className="mb-7">
+                <h2 className="text-2xl font-bold text-white">
+                  Payment Management
+                </h2>
+
+                <p className="text-sm text-gray-400 mt-2">
+                  Review unresolved payments and manage verification.
+                </p>
+              </div>
+
+              <AdminStats counts={counts} />
+
+              <PaymentFilters
+                search={search}
+                setSearch={setSearch}
+                statusFilter={statusFilter}
+                setStatusFilter={setStatusFilter}
+              />
+
+              <PaymentQueue
+                payments={filteredPayments}
+                busyPayment={busyPayment}
+                queryResults={queryResults}
+                updateDraft={updateDraft}
+                getDraft={getDraft}
+                onQueryStk={queryStk}
+                onMockPayment={mockPayment}
+                onReconcile={reconcilePayment}
+                onApprove={approvePayment}
+                onReject={rejectPayment}
+              />
+            </section>
+          )}
+
+          <footer className="border-t border-[#262E3D] mt-10 pt-6 pb-4">
+            <p className="text-xs text-gray-500 text-center">
+              MATCHDAY Administration · Unresolved payment value is not
+              confirmed revenue.
+            </p>
+          </footer>
+
+        </div>
       </div>
     </main>
   );
+
 }
