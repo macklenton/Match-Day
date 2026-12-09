@@ -1,4 +1,11 @@
-import React, { useCallback, useEffect, useState } from "react";
+
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+
 import { useLocation, useNavigate } from "react-router-dom";
 import { onAuthStateChanged } from "firebase/auth";
 
@@ -22,6 +29,35 @@ import {
 
 // Must match the backend URL used in SeatSelection.jsx.
 const API_BASE_URL = "http://localhost:5000";
+
+// --------------------------------------------------
+// SAFELY READ BACKEND RESPONSES
+// --------------------------------------------------
+
+async function readApiResponse(response, fallbackMessage) {
+  const responseText = await response.text();
+
+  let result;
+
+  try {
+    result = responseText ? JSON.parse(responseText) : {};
+  } catch {
+    throw new Error(
+      `The server returned an invalid response (HTTP ${response.status}). ` +
+        "Please check that the MATCHDAY backend is running and the requested API route exists.",
+    );
+  }
+
+  if (!response.ok || result.success === false) {
+    throw new Error(
+      result.message ||
+        result.error ||
+        `${fallbackMessage} (HTTP ${response.status}).`,
+    );
+  }
+
+  return result;
+}
 
 export default function Checkout() {
   const navigate = useNavigate();
@@ -58,6 +94,12 @@ export default function Checkout() {
   const [paymentStatus, setPaymentStatus] = useState(null);
   const [tickets, setTickets] = useState([]);
 
+  // Prevent overlapping automatic and manual status checks.
+  const statusCheckInProgress = useRef(false);
+
+  // Prevent duplicate payment submissions.
+  const paymentRequestStarted = useRef(false);
+
   // --------------------------------------------------
   // FIREBASE AUTHENTICATION
   // --------------------------------------------------
@@ -79,7 +121,7 @@ export default function Checkout() {
     });
 
     return () => unsubscribe();
-  }, [navigate]);
+  }, [navigate, checkoutData]);
 
   // --------------------------------------------------
   // VALIDATE CHECKOUT DATA
@@ -111,7 +153,8 @@ export default function Checkout() {
   // FORMAT PRICE
   // --------------------------------------------------
 
-  const formatPrice = (value) => `KSh ${Number(value).toLocaleString("en-KE")}`;
+  const formatPrice = (value) =>
+    `KSh ${Number(value).toLocaleString("en-KE")}`;
 
   // --------------------------------------------------
   // FORMAT MATCH DATE
@@ -151,6 +194,11 @@ export default function Checkout() {
   const checkBookingStatus = useCallback(async () => {
     if (!bookingId || !auth.currentUser) return;
 
+    // Do not run another check while one is already running.
+    if (statusCheckInProgress.current) return;
+
+    statusCheckInProgress.current = true;
+
     try {
       const token = await auth.currentUser.getIdToken();
 
@@ -164,11 +212,10 @@ export default function Checkout() {
         },
       );
 
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Unable to retrieve payment status.");
-      }
+      const result = await readApiResponse(
+        response,
+        "Unable to retrieve payment status.",
+      );
 
       const payment = result.payment;
       const booking = result.booking;
@@ -183,20 +230,31 @@ export default function Checkout() {
 
       setPaymentStatus(status);
 
+      // --------------------------------------------------
       // ADMIN HAS VERIFIED THE PAYMENT
-      // This must come before the other successful-payment statuses.
+      // --------------------------------------------------
+
+      // This must come before other successful-payment statuses.
       if (status === "verified" && booking?.status === "confirmed") {
         setPaymentStage("verified");
-        setTickets(result.tickets || []);
+
+        setTickets(
+          Array.isArray(result.tickets) ? result.tickets : [],
+        );
 
         setPaymentMessage(
           "Your payment has been verified. Your tickets are ready.",
         );
 
+        setPaymentError("");
+
         return;
       }
 
-      // SAFARICOM PAYMENT SUCCESSFUL, AWAITING ADMIN VERIFICATION
+      // --------------------------------------------------
+      // PAYMENT SUCCESSFUL, AWAITING ADMIN VERIFICATION
+      // --------------------------------------------------
+
       const successfulPaymentStatuses = [
         "awaiting_verification",
         "awaiting_admin_verification",
@@ -209,15 +267,21 @@ export default function Checkout() {
       if (successfulPaymentStatuses.includes(status)) {
         setPaymentStage("awaiting_verification");
 
+        setTickets([]);
+
         setPaymentMessage(
           "Your M-Pesa payment was successful! Your payment is now awaiting verification by the MATCHDAY administration team.",
         );
 
         setPaymentError("");
+
         return;
       }
 
-      // PAYMENT FAILED OR WAS REJECTED
+      // --------------------------------------------------
+      // PAYMENT FAILED OR REJECTED
+      // --------------------------------------------------
+
       if (
         status === "failed" ||
         status === "rejected" ||
@@ -232,10 +296,15 @@ export default function Checkout() {
             : "The payment was unsuccessful. Please contact MATCHDAY support if money was deducted.",
         );
 
+        setPaymentError("");
+
         return;
       }
 
+      // --------------------------------------------------
       // PAYMENT REQUEST OUTCOME IS UNCERTAIN
+      // --------------------------------------------------
+
       if (status === "initiation_unknown") {
         setPaymentStage("unknown");
 
@@ -243,10 +312,15 @@ export default function Checkout() {
           "The payment request is being reconciled. Do not submit another payment request.",
         );
 
+        setPaymentError("");
+
         return;
       }
 
+      // --------------------------------------------------
       // PAYMENT IS STILL PROCESSING
+      // --------------------------------------------------
+
       if (
         status === "pending" ||
         status === "initiating" ||
@@ -260,6 +334,8 @@ export default function Checkout() {
           "Your M-Pesa request is being processed. Please wait while we confirm your payment.",
         );
 
+        setPaymentError("");
+
         return;
       }
 
@@ -267,6 +343,8 @@ export default function Checkout() {
     } catch (error) {
       console.error("Payment status error:", error.message);
       setPaymentError(error.message);
+    } finally {
+      statusCheckInProgress.current = false;
     }
   }, [bookingId]);
 
@@ -276,7 +354,9 @@ export default function Checkout() {
 
   useEffect(() => {
     if (
-      !["submitted", "awaiting_verification", "unknown"].includes(paymentStage)
+      !["submitted", "awaiting_verification", "unknown"].includes(
+        paymentStage,
+      )
     ) {
       return;
     }
@@ -301,7 +381,7 @@ export default function Checkout() {
     setPaymentError("");
     setPaymentMessage("");
 
-    if (submitting) return;
+    if (submitting || paymentRequestStarted.current) return;
 
     if (!auth.currentUser) {
       navigate("/login", {
@@ -316,7 +396,9 @@ export default function Checkout() {
     }
 
     if (!validatePhoneNumber(phoneNumber)) {
-      setPhoneError("Enter a valid Kenyan phone number, e.g. 0712345678.");
+      setPhoneError(
+        "Enter a valid Kenyan phone number, e.g. 0712345678.",
+      );
 
       return;
     }
@@ -332,8 +414,15 @@ export default function Checkout() {
     setSubmitting(true);
     setPaymentStage("submitting");
 
+    // Lock payment submission before making the network request.
+    paymentRequestStarted.current = true;
+
+    let requestDispatched = false;
+
     try {
       const token = await auth.currentUser.getIdToken();
+
+      requestDispatched = true;
 
       const response = await fetch(`${API_BASE_URL}/api/mpesa/stkpush`, {
         method: "POST",
@@ -347,17 +436,20 @@ export default function Checkout() {
         }),
       });
 
-      const result = await response.json();
-
-      if (!response.ok || !result.success) {
-        throw new Error(result.message || "Unable to initiate M-Pesa payment.");
-      }
+      const result = await readApiResponse(
+        response,
+        "Unable to initiate M-Pesa payment.",
+      );
 
       console.log("MATCHDAY STK PUSH RESPONSE", {
         bookingId: result.bookingId,
         paymentId: result.paymentId,
         checkoutRequestId: result.checkoutRequestId,
       });
+
+      setPaymentStatus(
+        result.payment?.status || result.paymentStatus || "initiating",
+      );
 
       setPaymentStage("submitted");
 
@@ -371,16 +463,38 @@ export default function Checkout() {
 
       setPaymentError(error.message);
 
-      // A server error may mean Safaricom accepted the
-      // request but the backend could not confirm its result.
-      // Do not allow an immediate duplicate payment attempt.
-      if (error.message.includes("reconciliation")) {
+      const errorMessage = String(error.message || "").toLowerCase();
+
+      const uncertainOutcome =
+        errorMessage.includes("reconciliation") ||
+        errorMessage.includes("uncertain") ||
+        errorMessage.includes("timed out") ||
+        errorMessage.includes("timeout") ||
+        errorMessage.includes("network") ||
+        errorMessage.includes("failed to fetch");
+
+      // If the request reached the network but the response
+      // could not be confirmed, do not allow another STK request.
+      if (requestDispatched && uncertainOutcome) {
         setPaymentStage("unknown");
+
         setPaymentMessage(
           "The request outcome is uncertain. Do not retry until the payment has been checked.",
         );
+      } else if (requestDispatched && error.message.includes("HTTP 5")) {
+        // A server error does not always prove that Safaricom
+        // rejected the request.
+        setPaymentStage("unknown");
+
+        setPaymentMessage(
+          "The server could not confirm the payment request. Do not submit another payment until the request has been reconciled.",
+        );
       } else {
         setPaymentStage("details");
+
+        // Allow another attempt only when the backend has
+        // returned a definite rejection or validation error.
+        paymentRequestStarted.current = false;
       }
     } finally {
       setSubmitting(false);
@@ -414,7 +528,9 @@ export default function Checkout() {
         <div className="text-center">
           <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-[#C6F36B]/20 border-t-[#C6F36B]" />
 
-          <p className="text-sm text-gray-400">Verifying your account...</p>
+          <p className="text-sm text-gray-400">
+            Verifying your account...
+          </p>
         </div>
       </main>
     );
@@ -429,6 +545,7 @@ export default function Checkout() {
   return (
     <main className="min-h-screen bg-[#090B10] px-4 py-10 text-white sm:px-8 lg:px-16">
       <div className="mx-auto max-w-7xl">
+
         {/* HEADER */}
 
         <div className="mb-10">
@@ -448,7 +565,8 @@ export default function Checkout() {
               </p>
 
               <h1 className="text-3xl font-black uppercase sm:text-4xl">
-                Complete Your <span className="text-[#C6F36B]">Booking.</span>
+                Complete Your{" "}
+                <span className="text-[#C6F36B]">Booking.</span>
               </h1>
 
               <p className="mt-3 max-w-xl text-sm leading-6 text-gray-400">
@@ -475,9 +593,11 @@ export default function Checkout() {
         </div>
 
         <div className="grid items-start gap-8 lg:grid-cols-[1fr_390px]">
+
           {/* LEFT: PAYMENT */}
 
           <section className="min-w-0 space-y-7">
+
             {/* PAYMENT METHOD */}
 
             <div className="rounded-2xl border border-white/10 bg-[#11151D] p-5 sm:p-7">
@@ -486,7 +606,9 @@ export default function Checkout() {
                   STEP 01
                 </p>
 
-                <h2 className="mt-2 text-xl font-black">Payment Method</h2>
+                <h2 className="mt-2 text-xl font-black">
+                  Payment Method
+                </h2>
 
                 <p className="mt-2 text-sm text-gray-400">
                   Your selected payment method.
@@ -509,7 +631,10 @@ export default function Checkout() {
                     </div>
                   </div>
 
-                  <CheckCircle size={23} className="text-[#C6F36B]" />
+                  <CheckCircle
+                    size={23}
+                    className="text-[#C6F36B]"
+                  />
                 </div>
 
                 <div className="mt-5 flex flex-wrap gap-2">
@@ -532,7 +657,9 @@ export default function Checkout() {
                   STEP 02
                 </p>
 
-                <h2 className="mt-2 text-xl font-black">M-Pesa Details</h2>
+                <h2 className="mt-2 text-xl font-black">
+                  M-Pesa Details
+                </h2>
 
                 <p className="mt-2 text-sm text-gray-400">
                   Enter the phone number that should receive the payment prompt.
@@ -569,13 +696,17 @@ export default function Checkout() {
                           setPaymentError("");
                         }}
                         className={`w-full rounded-xl border bg-[#151C27] py-4 pl-12 pr-4 text-sm text-white outline-none transition placeholder:text-gray-600 focus:border-[#C6F36B] focus:ring-2 focus:ring-[#C6F36B]/20 ${
-                          phoneError ? "border-red-500" : "border-[#364156]"
+                          phoneError
+                            ? "border-red-500"
+                            : "border-[#364156]"
                         }`}
                       />
                     </div>
 
                     {phoneError && (
-                      <p className="mt-2 text-xs text-red-400">{phoneError}</p>
+                      <p className="mt-2 text-xs text-red-400">
+                        {phoneError}
+                      </p>
                     )}
 
                     <p className="mt-3 text-xs leading-5 text-gray-500">
@@ -586,12 +717,15 @@ export default function Checkout() {
 
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || paymentRequestStarted.current}
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#C6F36B] px-5 py-4 text-sm font-black uppercase tracking-wider text-[#090B10] transition hover:bg-white active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {submitting ? (
                       <>
-                        <RefreshCw size={18} className="animate-spin" />
+                        <RefreshCw
+                          size={18}
+                          className="animate-spin"
+                        />
                         Submitting Request...
                       </>
                     ) : (
@@ -614,7 +748,9 @@ export default function Checkout() {
                     className="mx-auto animate-spin text-[#C6F36B]"
                   />
 
-                  <h3 className="mt-4 font-bold">Contacting Safaricom</h3>
+                  <h3 className="mt-4 font-bold">
+                    Contacting Safaricom
+                  </h3>
 
                   <p className="mt-2 text-sm leading-6 text-gray-400">
                     Please wait while MATCHDAY submits your payment request.
@@ -627,7 +763,10 @@ export default function Checkout() {
               {paymentStage === "submitted" && (
                 <div className="rounded-xl border border-[#F5A623]/30 bg-[#F5A623]/5 p-5">
                   <div className="mb-4 flex items-center gap-3">
-                    <Smartphone size={25} className="text-[#F5A623]" />
+                    <Smartphone
+                      size={25}
+                      className="text-[#F5A623]"
+                    />
 
                     <div>
                       <h3 className="font-bold text-white">
@@ -689,17 +828,14 @@ export default function Checkout() {
 
               {/* PAYMENT AWAITING ADMIN VERIFICATION */}
 
-              {/* PAYMENT AWAITING ADMIN VERIFICATION */}
-
               {paymentStage === "awaiting_verification" && (
                 <div className="rounded-2xl border border-[#F5A623]/30 bg-[#F5A623]/5 p-6">
-                  {/* SUCCESSFUL PAYMENT REQUEST ICON */}
-
                   <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full border border-[#F5A623]/20 bg-[#F5A623]/10">
-                    <Clock size={38} className="text-[#F5A623]" />
+                    <Clock
+                      size={38}
+                      className="text-[#F5A623]"
+                    />
                   </div>
-
-                  {/* CONFIRMATION MESSAGE */}
 
                   <h3 className="mt-6 text-center text-xl font-black">
                     PAYMENT RECEIVED!
@@ -725,7 +861,9 @@ export default function Checkout() {
                     </div>
 
                     <div className="mt-4 flex items-center justify-between gap-3">
-                      <span className="text-sm text-gray-400">Amount paid</span>
+                      <span className="text-sm text-gray-400">
+                        Amount paid
+                      </span>
 
                       <span className="font-mono font-bold text-[#C6F36B]">
                         {formatPrice(serverAmount)}
@@ -797,7 +935,10 @@ export default function Checkout() {
 
               {paymentStage === "unknown" && (
                 <div className="rounded-xl border border-[#F5A623]/30 bg-[#F5A623]/5 p-6">
-                  <AlertCircle size={34} className="mx-auto text-[#F5A623]" />
+                  <AlertCircle
+                    size={34}
+                    className="mx-auto text-[#F5A623]"
+                  />
 
                   <h3 className="mt-4 text-center text-lg font-black">
                     Payment Being Reconciled
@@ -827,7 +968,10 @@ export default function Checkout() {
 
               {paymentStage === "failed" && (
                 <div className="rounded-xl border border-red-500/30 bg-red-500/5 p-6 text-center">
-                  <AlertCircle size={35} className="mx-auto text-red-400" />
+                  <AlertCircle
+                    size={35}
+                    className="mx-auto text-red-400"
+                  />
 
                   <h3 className="mt-4 text-xl font-black">
                     Payment Not Completed
@@ -849,7 +993,10 @@ export default function Checkout() {
               {paymentStage === "verified" && (
                 <div className="rounded-xl border border-[#22C55E]/30 bg-[#22C55E]/5 p-6">
                   <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-[#22C55E]/10">
-                    <CheckCircle size={35} className="text-[#22C55E]" />
+                    <CheckCircle
+                      size={35}
+                      className="text-[#22C55E]"
+                    />
                   </div>
 
                   <h3 className="mt-5 text-center text-xl font-black">
@@ -862,9 +1009,9 @@ export default function Checkout() {
                   </p>
 
                   <div className="mt-6 space-y-3">
-                    {tickets.map((ticket) => (
+                    {tickets.map((ticket, index) => (
                       <div
-                        key={ticket.ticketId}
+                        key={ticket.ticketId || ticket.id || index}
                         className="rounded-xl border border-white/10 bg-[#090B10] p-4"
                       >
                         <div className="flex items-center justify-between gap-3">
@@ -873,20 +1020,24 @@ export default function Checkout() {
                           </span>
 
                           <span className="break-all font-mono text-xs font-bold text-[#C6F36B]">
-                            {ticket.ticketId}
+                            {ticket.ticketId || ticket.id || "Pending"}
                           </span>
                         </div>
 
                         <div className="mt-3 flex items-center justify-between gap-3">
-                          <span className="text-xs text-gray-400">Seat</span>
+                          <span className="text-xs text-gray-400">
+                            Seat
+                          </span>
 
                           <span className="text-sm font-bold">
-                            {ticket.seatId}
+                            {ticket.seatId || "Not available"}
                           </span>
                         </div>
 
                         <div className="mt-3 flex items-center justify-between gap-3">
-                          <span className="text-xs text-gray-400">Stadium</span>
+                          <span className="text-xs text-gray-400">
+                            Stadium
+                          </span>
 
                           <span className="text-sm font-bold">
                             {ticket.stadium?.name || stadium.name}
@@ -894,7 +1045,9 @@ export default function Checkout() {
                         </div>
 
                         <div className="mt-3 flex items-center justify-between gap-3">
-                          <span className="text-xs text-gray-400">Status</span>
+                          <span className="text-xs text-gray-400">
+                            Status
+                          </span>
 
                           <span className="text-xs font-bold text-[#22C55E]">
                             Valid
@@ -910,6 +1063,15 @@ export default function Checkout() {
                       Refresh to check again.
                     </p>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => navigate("/customer-dashboard")}
+                    className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-[#C6F36B] px-4 py-4 text-sm font-black text-[#090B10] transition hover:bg-white"
+                  >
+                    <Ticket size={18} />
+                    View My Tickets
+                  </button>
                 </div>
               )}
 
@@ -932,7 +1094,10 @@ export default function Checkout() {
             {/* SECURITY INFORMATION */}
 
             <div className="flex items-start gap-3 px-2">
-              <ShieldCheck size={20} className="shrink-0 text-[#C6F36B]" />
+              <ShieldCheck
+                size={20}
+                className="shrink-0 text-[#C6F36B]"
+              />
 
               <p className="text-xs leading-6 text-gray-500">
                 MATCHDAY will never ask you to share your M-Pesa PIN with this
@@ -945,6 +1110,7 @@ export default function Checkout() {
           {/* RIGHT: BOOKING SUMMARY */}
 
           <aside className="h-fit rounded-2xl border border-white/10 bg-[#11151D] p-5 sm:p-7 lg:sticky lg:top-8">
+
             {/* SUMMARY HEADER */}
 
             <div className="mb-6 flex items-center gap-3">
@@ -953,9 +1119,13 @@ export default function Checkout() {
               </div>
 
               <div>
-                <h2 className="text-lg font-black">Booking Summary</h2>
+                <h2 className="text-lg font-black">
+                  Booking Summary
+                </h2>
 
-                <p className="text-xs text-gray-500">Your matchday booking</p>
+                <p className="text-xs text-gray-500">
+                  Your matchday booking
+                </p>
               </div>
             </div>
 
@@ -982,17 +1152,28 @@ export default function Checkout() {
 
               <div className="mt-5 space-y-3 border-t border-white/10 pt-5">
                 <div className="flex items-center gap-2 text-xs text-gray-400">
-                  <CalendarDays size={15} className="text-[#C6F36B]" />
+                  <CalendarDays
+                    size={15}
+                    className="text-[#C6F36B]"
+                  />
                   {formatMatchDate(match.date)}
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-gray-400">
-                  <Clock size={15} className="text-[#C6F36B]" />
-                  {match.time && match.time !== "TBD" ? match.time : "Time TBC"}
+                  <Clock
+                    size={15}
+                    className="text-[#C6F36B]"
+                  />
+                  {match.time && match.time !== "TBD"
+                    ? match.time
+                    : "Time TBC"}
                 </div>
 
                 <div className="flex items-center gap-2 text-xs text-gray-400">
-                  <MapPin size={15} className="text-[#C6F36B]" />
+                  <MapPin
+                    size={15}
+                    className="text-[#C6F36B]"
+                  />
                   {stadium.name}
                 </div>
               </div>
@@ -1002,7 +1183,9 @@ export default function Checkout() {
 
             <div className="mt-7">
               <div className="mb-4 flex items-center justify-between">
-                <h3 className="text-sm font-bold">Selected Seats</h3>
+                <h3 className="text-sm font-bold">
+                  Selected Seats
+                </h3>
 
                 <span className="rounded-full bg-[#C6F36B]/10 px-3 py-1 text-xs font-bold text-[#C6F36B]">
                   {seats.length} Tickets
@@ -1038,13 +1221,19 @@ export default function Checkout() {
 
             <div className="mt-7 space-y-4 border-t border-white/10 pt-5">
               <div className="flex justify-between text-sm">
-                <span className="text-gray-400">Number of tickets</span>
+                <span className="text-gray-400">
+                  Number of tickets
+                </span>
 
-                <span className="font-semibold">{seats.length}</span>
+                <span className="font-semibold">
+                  {seats.length}
+                </span>
               </div>
 
               <div className="flex justify-between text-sm">
-                <span className="text-gray-400">Seat subtotal</span>
+                <span className="text-gray-400">
+                  Seat subtotal
+                </span>
 
                 <span className="font-mono font-semibold">
                   {formatPrice(
@@ -1057,9 +1246,13 @@ export default function Checkout() {
               </div>
 
               <div className="flex justify-between text-sm">
-                <span className="text-gray-400">Additional fees</span>
+                <span className="text-gray-400">
+                  Additional fees
+                </span>
 
-                <span className="font-mono font-semibold">KSh 0</span>
+                <span className="font-mono font-semibold">
+                  KSh 0
+                </span>
               </div>
             </div>
 
