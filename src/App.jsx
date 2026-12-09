@@ -21,6 +21,8 @@ import Checkout from "./pages/Checkout";
 import CustomerDashboard from "./assets/components/CustomerDashboard";
 import AdminDashboard from "./assets/components/AdminDashboard";
 
+import About from "./pages/About";
+import Contact from "./pages/Contact";
 // HOMEPAGE
 function Home() {
   return (
@@ -79,6 +81,9 @@ function App() {
         <Route path="/explore-matches" element={<ExploreMatches />} />
 
         <Route path="/stadiums" element={<Stadiums />} />
+        <Route path="/about" element={<About />} />
+
+        <Route path="/contact" element={<Contact />} />
 
         <Route path="/login" element={<Login />} />
 
