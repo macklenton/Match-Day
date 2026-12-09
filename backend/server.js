@@ -45,7 +45,7 @@ const CALLBACK_BATCH_SIZE = 25;
 app.use(
   cors({
     origin: process.env.FRONTEND_URL || "http://localhost:5173",
-    methods: ["GET", "POST", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
   }),
 );
@@ -757,6 +757,404 @@ app.get("/", (req, res) => {
     environment: MPESA_ENV,
   });
 });
+
+// --------------------------------------------------
+// ADMIN: MATCH MANAGEMENT
+// --------------------------------------------------
+
+function validateMatchData(data) {
+  const {
+    matchday,
+    date,
+    time,
+    homeTeam,
+    awayTeam,
+    stadiumId,
+    status,
+    homeScore,
+    awayScore,
+    stands,
+  } = data || {};
+
+  const parsedMatchday = Number(matchday);
+
+  if (
+    !Number.isSafeInteger(parsedMatchday) ||
+    parsedMatchday < 1
+  ) {
+    throw new Error("Enter a valid matchday.");
+  }
+
+  if (
+    typeof date !== "string" ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+    Number.isNaN(Date.parse(`${date}T00:00:00`))
+  ) {
+    throw new Error("Enter a valid match date.");
+  }
+
+  if (
+    typeof time !== "string" ||
+    !time.trim() ||
+    time.trim().length > 50
+  ) {
+    throw new Error("Enter a valid match time.");
+  }
+
+  if (
+    typeof homeTeam !== "string" ||
+    !homeTeam.trim() ||
+    typeof awayTeam !== "string" ||
+    !awayTeam.trim()
+  ) {
+    throw new Error("Both teams are required.");
+  }
+
+  if (homeTeam.trim().toLowerCase() === awayTeam.trim().toLowerCase()) {
+    throw new Error("A team cannot play against itself.");
+  }
+
+  if (
+    typeof stadiumId !== "string" ||
+    !stadiumId.trim()
+  ) {
+    throw new Error("Select a stadium.");
+  }
+
+  if (!["scheduled", "finished"].includes(status)) {
+    throw new Error("Invalid match status.");
+  }
+
+  const parsedHomeScore =
+    homeScore === "" || homeScore === null || homeScore === undefined
+      ? null
+      : Number(homeScore);
+
+  const parsedAwayScore =
+    awayScore === "" || awayScore === null || awayScore === undefined
+      ? null
+      : Number(awayScore);
+
+  if (status === "finished") {
+    if (
+      !Number.isSafeInteger(parsedHomeScore) ||
+      parsedHomeScore < 0 ||
+      !Number.isSafeInteger(parsedAwayScore) ||
+      parsedAwayScore < 0
+    ) {
+      throw new Error(
+        "Finished matches require valid home and away scores."
+      );
+    }
+  }
+
+  if (
+    status === "scheduled" &&
+    (
+      (parsedHomeScore !== null && (!Number.isSafeInteger(parsedHomeScore) || parsedHomeScore < 0)) ||
+      (parsedAwayScore !== null && (!Number.isSafeInteger(parsedAwayScore) || parsedAwayScore < 0))
+    )
+  ) {
+    throw new Error("Match scores must be non-negative whole numbers.");
+  }
+
+  if (!Array.isArray(stands) || stands.length === 0) {
+    throw new Error("At least one ticket stand is required.");
+  }
+
+  const standIds = new Set();
+
+  const cleanStands = stands.map((stand) => {
+    if (
+      !stand ||
+      typeof stand.id !== "string" ||
+      !/^[a-z0-9_]+$/i.test(stand.id) ||
+      standIds.has(stand.id)
+    ) {
+      throw new Error("Invalid or duplicate stand ID.");
+    }
+
+    standIds.add(stand.id);
+
+    const priceKES = Number(stand.priceKES);
+    const capacity = Number(stand.capacity);
+
+    if (
+      typeof stand.name !== "string" ||
+      !stand.name.trim() ||
+      typeof stand.category !== "string" ||
+      !stand.category.trim()
+    ) {
+      throw new Error("Every stand requires a name and category.");
+    }
+
+    if (!Number.isSafeInteger(priceKES) || priceKES <= 0) {
+      throw new Error(`Invalid ticket price for ${stand.name}.`);
+    }
+
+    if (!Number.isSafeInteger(capacity) || capacity <= 0) {
+      throw new Error(`Invalid capacity for ${stand.name}.`);
+    }
+
+    return {
+      id: stand.id,
+      name: stand.name.trim(),
+      category: stand.category.trim(),
+      priceKES,
+      capacity,
+    };
+  });
+
+  return {
+    matchday: parsedMatchday,
+    date,
+    time: time.trim(),
+    homeTeam: homeTeam.trim(),
+    awayTeam: awayTeam.trim(),
+    stadiumId: stadiumId.trim(),
+    status,
+    homeScore: parsedHomeScore,
+    awayScore: parsedAwayScore,
+    stands: cleanStands,
+  };
+}
+
+// CREATE MATCH
+
+app.post(
+  "/api/admin/matches",
+  verifyFirebaseToken,
+  verifyAdmin,
+  async (req, res) => {
+    try {
+      const matchData = validateMatchData(req.body);
+
+      const stadiumRef = db.collection("stadiums").doc(matchData.stadiumId);
+      const stadiumSnap = await stadiumRef.get();
+
+      if (!stadiumSnap.exists) {
+        return res.status(404).json({
+          success: false,
+          message: "The selected stadium does not exist.",
+        });
+      }
+
+      const matchRef = db.collection("matches").doc();
+
+      const match = {
+        ...matchData,
+        countsForGameweekProgress:
+          req.body.countsForGameweekProgress !== false,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      };
+
+      await matchRef.set(match);
+
+      return res.status(201).json({
+        success: true,
+        message: "Match created successfully.",
+        matchId: matchRef.id,
+        match: {
+          id: matchRef.id,
+          ...matchData,
+        },
+      });
+    } catch (error) {
+      console.error("Create match error:", error.message);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message || "Unable to create match.",
+      });
+    }
+  }
+);
+
+// UPDATE MATCH
+
+app.put(
+  "/api/admin/matches/:matchId",
+  verifyFirebaseToken,
+  verifyAdmin,
+  async (req, res) => {
+    try {
+      const matchId = req.params.matchId;
+
+      if (!matchId || matchId.includes("/")) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid match ID.",
+        });
+      }
+
+      const matchRef = db.collection("matches").doc(matchId);
+      const existingSnap = await matchRef.get();
+
+      if (!existingSnap.exists) {
+        return res.status(404).json({
+          success: false,
+          message: "Match not found.",
+        });
+      }
+
+      const matchData = validateMatchData(req.body);
+
+      const stadiumRef = db.collection("stadiums").doc(matchData.stadiumId);
+      const stadiumSnap = await stadiumRef.get();
+
+      if (!stadiumSnap.exists) {
+        return res.status(404).json({
+          success: false,
+          message: "The selected stadium does not exist.",
+        });
+      }
+
+      const existingMatch = existingSnap.data();
+
+      const countsForGameweekProgress =
+        typeof req.body.countsForGameweekProgress === "boolean"
+          ? req.body.countsForGameweekProgress
+          : existingMatch.countsForGameweekProgress !== false;
+
+      await matchRef.update({
+        ...matchData,
+        countsForGameweekProgress,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+
+      return res.json({
+        success: true,
+        message: "Match updated successfully.",
+        matchId,
+        match: {
+          id: matchId,
+          ...matchData,
+          countsForGameweekProgress,
+        },
+      });
+    } catch (error) {
+      console.error("Update match error:", error.message);
+
+      return res.status(400).json({
+        success: false,
+        message: error.message || "Unable to update match.",
+      });
+    }
+  }
+);
+
+// --------------------------------------------------
+// CUSTOMER: GET OWN BOOKING AND PAYMENT STATUS
+// --------------------------------------------------
+
+app.get(
+  "/api/bookings/:bookingId",
+  verifyFirebaseToken,
+  async (req, res) => {
+    try {
+      const bookingId = req.params.bookingId;
+
+      if (!bookingId || bookingId.includes("/")) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid booking ID.",
+        });
+      }
+
+      const bookingRef = db.collection(BOOKINGS).doc(bookingId);
+      const bookingSnap = await bookingRef.get();
+
+      if (!bookingSnap.exists) {
+        return res.status(404).json({
+          success: false,
+          message: "Booking not found.",
+        });
+      }
+
+      const booking = bookingSnap.data();
+
+      // Customers can only retrieve their own bookings.
+      if (booking.customerId !== req.user.uid) {
+        return res.status(404).json({
+          success: false,
+          message: "Booking not found.",
+        });
+      }
+
+      const paymentSnapshot = await db
+        .collection(PAYMENTS)
+        .where("bookingId", "==", bookingId)
+        .where("customerId", "==", req.user.uid)
+        .limit(1)
+        .get();
+
+      let payment = null;
+      let paymentId = null;
+
+      if (!paymentSnapshot.empty) {
+        const paymentDoc = paymentSnapshot.docs[0];
+
+        paymentId = paymentDoc.id;
+        payment = serializePayment(paymentDoc.data(), paymentId);
+      }
+
+      const ticketSnapshot = await db
+        .collection(TICKETS)
+        .where("bookingId", "==", bookingId)
+        .where("customerId", "==", req.user.uid)
+        .get();
+
+      const tickets = ticketSnapshot.docs.map((doc) => {
+        const ticket = doc.data();
+
+        return serializeTicket(
+          {
+            ...ticket,
+            ticketId: ticket.ticketId || doc.id,
+          },
+          paymentSnapshot.empty ? null : paymentSnapshot.docs[0].data()
+        );
+      });
+
+      const safeBooking = {
+        bookingId,
+        customerId: booking.customerId,
+        matchId: booking.matchId,
+        stadiumId: booking.stadiumId,
+        match: booking.match || {},
+        stadium: booking.stadium || {},
+        seats: booking.seats || [],
+        seatIds: booking.seatIds || [],
+        totalAmount: booking.totalAmount ?? 0,
+        currency: booking.currency || "KES",
+        status: booking.status || "unknown",
+        createdAt: toISOString(booking.createdAt),
+        updatedAt: toISOString(booking.updatedAt),
+      };
+
+      return res.json({
+        success: true,
+        bookingId,
+        paymentId,
+        status: booking.status || "unknown",
+        paymentStatus: payment?.status || "unknown",
+        booking: safeBooking,
+        payment,
+        tickets,
+      });
+    } catch (error) {
+      console.error("Booking status error:", error.message);
+
+      return res.status(500).json({
+        success: false,
+        message: "Unable to retrieve booking status.",
+      });
+    }
+  }
+);
+
+
 
 // --------------------------------------------------
 // CUSTOMER: VIEW OWN TICKETS
