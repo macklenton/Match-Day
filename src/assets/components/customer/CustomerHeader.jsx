@@ -1,13 +1,15 @@
 
-import { Bell, Menu } from "lucide-react";
+import { Menu } from "lucide-react";
 
 // --------------------------------------------------
-// CUSTOMER HEADER
+// CUSTOMER DASHBOARD HEADER
+// This is a compact dashboard toolbar.
+// The main MATCHDAY navbar is provided by App.jsx.
 // --------------------------------------------------
 
 export default function CustomerHeader({
   activeTab,
-  navigation,
+  navigation = [],
   profile,
   onOpenMenu,
 }) {
@@ -15,24 +17,29 @@ export default function CustomerHeader({
     (item) => item.id === activeTab
   );
 
+  const pageTitle =
+    activePage?.label ||
+    activePage?.title ||
+    "Customer Dashboard";
+
+  const customerName = profile?.name || "Customer";
+
   return (
-    <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-800 bg-slate-950/90 px-4 backdrop-blur-xl sm:px-8">
-
+    <header className="flex min-h-16 items-center justify-between border-b border-slate-800/80 px-4 py-3 sm:px-6 lg:px-8">
       {/* LEFT SECTION */}
-
-      <div className="flex items-center gap-4">
+      <div className="flex min-w-0 items-center gap-3">
         <button
           type="button"
-          className="text-slate-300 transition hover:text-lime-400 lg:hidden"
           onClick={onOpenMenu}
-          aria-label="Open navigation"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-slate-900 text-slate-300 transition hover:border-lime-400/40 hover:text-lime-400 lg:hidden"
+          aria-label="Open dashboard navigation"
         >
-          <Menu size={24} />
+          <Menu size={21} />
         </button>
 
-        <div>
-          <p className="text-sm font-bold text-white">
-            Customer Dashboard
+        <div className="min-w-0">
+          <p className="truncate text-sm font-bold text-white sm:text-base">
+            {pageTitle}
           </p>
 
           
@@ -40,28 +47,18 @@ export default function CustomerHeader({
       </div>
 
       {/* RIGHT SECTION */}
-
-      <div className="flex items-center gap-4">
-
-
-        
-
-        {/* CUSTOMER PROFILE */}
-
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-lime-400 font-bold text-slate-950">
-            {profile?.name?.charAt(0)?.toUpperCase() || "M"}
-          </div>
-
-          <div className="hidden sm:block">
-            <p className="text-sm font-bold text-white">
-              {profile?.name || "Customer"}
-            </p>
-
-            
-          </div>
+      <div className="flex shrink-0 items-center gap-3">
+        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-lime-400 text-sm font-black text-slate-950">
+          {customerName.charAt(0).toUpperCase()}
         </div>
 
+        <div className="hidden sm:block">
+          <p className="text-sm font-bold text-white">
+            {customerName}
+          </p>
+
+         
+        </div>
       </div>
     </header>
   );

@@ -9,10 +9,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 
-// --------------------------------------------------
 // CUSTOMER NAVIGATION
-// --------------------------------------------------
-
 export const navigation = [
   {
     id: "overview",
@@ -36,10 +33,7 @@ export const navigation = [
   },
 ];
 
-// --------------------------------------------------
 // CUSTOMER SIDEBAR
-// --------------------------------------------------
-
 export default function CustomerSidebar({
   activeTab,
   onTabChange,
@@ -49,22 +43,15 @@ export default function CustomerSidebar({
 }) {
   return (
     <aside
-      className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col border-r border-slate-800 bg-slate-900 transition-transform duration-300 ${
-        mobileMenuOpen
-          ? "translate-x-0"
-          : "-translate-x-full"
-      } lg:translate-x-0`}
+      className={`fixed inset-y-0 left-0 z-50 flex h-screen w-72 flex-col overflow-y-auto border-r border-slate-800 bg-slate-900 transition-transform duration-300 ${
+        mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
+      } lg:sticky lg:top-20 lg:z-20 lg:h-[calc(100vh-5rem)] lg:shrink-0 lg:translate-x-0`}
     >
       {/* LOGO */}
-
-      <div className="flex h-20 items-center justify-between border-b border-slate-800 px-6">
-        <div className="flex items-center gap-3">
-          
-
-          <strong className="text-lg font-black tracking-wider text-white">
-            MATCHDAY
-          </strong>
-        </div>
+      <div className="flex h-16 shrink-0 items-center justify-between border-b border-slate-800 px-6">
+        <strong className="text-lg font-black tracking-wider text-white">
+          MATCHDAY
+        </strong>
 
         <button
           type="button"
@@ -77,13 +64,11 @@ export default function CustomerSidebar({
       </div>
 
       {/* NAVIGATION LABEL */}
-
-      <div className="px-6 pb-3 pt-8 text-[10px] font-bold tracking-[0.2em] text-slate-500">
+      <div className="px-6 pb-2 pt-6 text-[10px] font-bold tracking-[0.2em] text-slate-500">
         MENU
       </div>
 
       {/* NAVIGATION LINKS */}
-
       <nav className="space-y-2 px-4">
         {navigation.map((item) => {
           const Icon = item.icon;
@@ -111,25 +96,20 @@ export default function CustomerSidebar({
       </nav>
 
       {/* BOTTOM SECTION */}
+      <div className="mt-auto space-y-3 p-4">
+        <div className="rounded-2xl border border-lime-400/10 bg-lime-400/5 p-3">
+          <ShieldCheck size={23} className="text-lime-400" />
 
-      <div className="mt-auto space-y-5 p-5">
-        <div className="rounded-2xl border border-lime-400/10 bg-lime-400/5 p-4">
-          <ShieldCheck
-            size={25}
-            className="text-lime-400"
-          />
-
-          <h3 className="mt-3 text-sm font-bold text-white">
+          <h3 className="mt-2 text-sm font-bold text-white">
             Your tickets, protected.
           </h3>
 
-          <p className="mt-2 text-xs leading-5 text-slate-400">
+          <p className="mt-1 text-xs leading-5 text-slate-400">
             Your digital tickets are linked to your account.
           </p>
         </div>
 
         {/* SIGN OUT */}
-
         <button
           type="button"
           className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-slate-400 transition hover:bg-red-400/10 hover:text-red-400"
