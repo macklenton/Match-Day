@@ -8,35 +8,20 @@ import {
   Menu,
   X,
   ShieldCheck,
+  MessageSquare,
+  ChartNoAxesCombined,
 } from "lucide-react";
 
 const navigationItems = [
-  {
-    id: "overview",
-    label: "Overview",
-    icon: LayoutDashboard,
-  },
-  {
-    id: "matches",
-    label: "Match Management",
-    icon: CalendarDays,
-  },
-  {
-    id: "payments",
-    label: "Payment Management",
-    icon: CreditCard,
-  },
-  {
-    id: "ai-assistant",
-    label: "AI Assistant",
-    icon: Bot,
-  },
+  { id: "overview", label: "Overview", icon: LayoutDashboard },
+  { id: "matches", label: "Match Management", icon: CalendarDays },
+  { id: "payments", label: "Payment Management", icon: CreditCard },
+  { id: "customer-issues", label: "Customer Issues", icon: MessageSquare },
+  { id: "issue-analytics", label: "Issue Analytics", icon: ChartNoAxesCombined },
+  { id: "ai-assistant", label: "AI Assistant", icon: Bot },
 ];
 
-export default function AdminSidebar({
-  activeSection,
-  onSectionChange,
-}) {
+export default function AdminSidebar({ activeSection, onSectionChange }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const handleNavigation = (section) => {
@@ -46,53 +31,42 @@ export default function AdminSidebar({
 
   return (
     <>
-      {/* Mobile menu button */}
       <button
         type="button"
         onClick={() => setMobileOpen(!mobileOpen)}
-        className="fixed top-5 left-4 z-50 md:hidden bg-[#11151D] border border-[#262E3D] text-white p-3 rounded-xl"
+        className="fixed left-4 top-5 z-50 rounded-xl border border-[#262E3D] bg-[#11151D] p-3 text-white md:hidden"
         aria-label="Toggle admin navigation"
       >
         {mobileOpen ? <X size={21} /> : <Menu size={21} />}
       </button>
 
-      {/* Mobile overlay */}
       {mobileOpen && (
         <div
           onClick={() => setMobileOpen(false)}
-          className="fixed inset-0 bg-black/60 z-40 md:hidden"
+          className="fixed inset-0 z-40 bg-black/60 md:hidden"
         />
       )}
 
-      {/* Sidebar */}
       <aside
-        className={`
-          fixed top-0 left-0 z-40 h-screen w-64
-          bg-[#0D1119] border-r border-[#262E3D]
-          flex flex-col transition-transform duration-300
-          ${mobileOpen ? "translate-x-0" : "-translate-x-full"}
-          md:translate-x-0
-        `}
+        className={`fixed left-0 top-0 z-40 flex h-screen w-64 flex-col border-r border-[#262E3D] bg-[#0D1119] transition-transform duration-300 ${
+          mobileOpen ? "translate-x-0" : "-translate-x-full"
+        } md:translate-x-0`}
       >
-        {/* Logo */}
-        <div className="h-20 px-6 flex items-center gap-3 border-b border-[#262E3D]">
-          <div className="w-10 h-10 rounded-xl bg-[#C6F36B] flex items-center justify-center">
+        <div className="flex h-20 items-center gap-3 border-b border-[#262E3D] px-6">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#C6F36B]">
             <ShieldCheck size={22} className="text-[#090B10]" />
           </div>
 
           <div>
-            <h1 className="text-white font-black tracking-wide text-lg">
+            <h1 className="text-lg font-black tracking-wide text-white">
               MATCHDAY
             </h1>
-            <p className="text-gray-500 text-xs">
-              Administration
-            </p>
+            <p className="text-xs text-gray-500">Administration</p>
           </div>
         </div>
 
-        {/* Navigation */}
-        <div className="px-4 py-7 flex-1">
-          <p className="text-[10px] font-bold tracking-[0.18em] uppercase text-gray-500 px-3 mb-4">
+        <div className="flex-1 overflow-y-auto px-4 py-7">
+          <p className="mb-4 px-3 text-[10px] font-bold uppercase tracking-[0.18em] text-gray-500">
             Dashboard Menu
           </p>
 
@@ -106,22 +80,17 @@ export default function AdminSidebar({
                   key={item.id}
                   type="button"
                   onClick={() => handleNavigation(item.id)}
-                  className={`
-                    w-full flex items-center gap-3 px-4 py-3.5
-                    rounded-xl text-sm font-medium transition-all
-                    ${
-                      isActive
-                        ? "bg-[#C6F36B]/10 text-[#C6F36B] border border-[#C6F36B]/20"
-                        : "text-gray-400 hover:text-white hover:bg-[#171D28]"
-                    }
-                  `}
+                  className={`flex w-full items-center gap-3 rounded-xl border px-4 py-3.5 text-left text-sm font-medium transition-all ${
+                    isActive
+                      ? "border-[#C6F36B]/20 bg-[#C6F36B]/10 text-[#C6F36B]"
+                      : "border-transparent text-gray-400 hover:bg-[#171D28] hover:text-white"
+                  }`}
                 >
                   <Icon size={19} />
-
                   <span>{item.label}</span>
 
                   {isActive && (
-                    <span className="ml-auto w-1.5 h-1.5 rounded-full bg-[#C6F36B]" />
+                    <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#C6F36B]" />
                   )}
                 </button>
               );
@@ -129,12 +98,9 @@ export default function AdminSidebar({
           </nav>
         </div>
 
-        {/* Footer */}
-        <div className="p-5 border-t border-[#262E3D]">
-          <p className="text-xs text-gray-500">
-            MATCHDAY Admin Panel
-          </p>
-          <p className="text-[10px] text-gray-600 mt-1">
+        <div className="border-t border-[#262E3D] p-5">
+          <p className="text-xs text-gray-500">MATCHDAY Admin Panel</p>
+          <p className="mt-1 text-[10px] text-gray-600">
             Administration workspace
           </p>
         </div>
