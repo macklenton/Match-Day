@@ -1,14 +1,14 @@
 
 import { MapPin, Check, ArrowRight } from "lucide-react";
 
-import nyayoOutside from "../../../images/stadiums/nyayo-exterior.png";
-import nyayoInside from "../../../images/stadiums/nyayo-interior.png";
+import nyayoOutside from "../../../Images/stadiums/nyayo-exterior.png";
+import nyayoInside from "../../../Images/stadiums/nyayo-interior.png";
 
-import kasaraniOutside from "../../../images/stadiums/kasarani-exterior.png";
-import kasaraniInside from "../../../images/stadiums/kasarani-interior.png";
+import kasaraniOutside from "../../../Images/stadiums/kasarani-exterior.png";
+import kasaraniInside from "../../../Images/stadiums/kasarani-interior.png";
 
-import talantaOutside from "../../../images/stadiums/talanta-exterior.png";
-import talantaInside from "../../../images/stadiums/talanta-interior.png";
+import talantaOutside from "../../../Images/stadiums/talanta-exterior.png";
+import talantaInside from "../../../Images/stadiums/talanta-interior.png";
 
 export const stadiums = [
   {

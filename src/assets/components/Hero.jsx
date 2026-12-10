@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import heroImage from "../../images/hero.bg.jpg";
+import heroImage from "../../Images/hero.bg.jpg";
 function Hero() {
   return (
     <section className="relative min-h-[650px] flex items-center overflow-hidden">

@@ -15,7 +15,7 @@ import {
 import { auth, db } from "../assets/firebase/firebase";
 import { useNavigate } from "react-router-dom";
 
-import MatchdayAuthShell from "../assets/components/Auth/MatchDayAuthShell";
+import MatchdayAuthShell from "../assets/components/auth/MatchdayAuthShell";
 
 // PASSWORD STRENGTH
 function getPasswordStrength(password) {

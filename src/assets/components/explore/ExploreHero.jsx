@@ -1,5 +1,5 @@
 import { ArrowDown, CalendarDays, Search, Ticket } from "lucide-react";
-import exploreHeroImage from "../../../images/explore-hero.bg.jpg";
+import exploreHeroImage from "../../../Images/explore-hero.bg.jpg";
 
 function ExploreHero() {
   return (

@@ -10,7 +10,7 @@ import {
 } from "firebase/auth";
 
 import { auth } from "../assets/firebase/firebase";
-import MatchdayAuthShell from "../assets/components/Auth/MatchDayAuthShell";
+import MatchdayAuthShell from "../assets/components/auth/MatchdayAuthShell";
 
 import { useNavigate, useLocation } from "react-router-dom";
 

@@ -1,21 +1,21 @@
-import kcb from "../images/teams/K.C.B.png";
-import gorMahia from "../images/teams/Gor-Mahia.png";
-import afcLeopards from "../images/teams/fc-leopards.png";
-import kenyaPolice from "../images/teams/kenya-police-fc.png";
-import apsBomet from "../images/teams/MIN_ESC_A.P.S. BOMET F.C.png";
-import maraSugar from "../images/teams/Mara Sugar FC.webp";
-import shabana from "../images/teams/Shabana FC.webp";
-import kakamega from "../images/teams/Kakamega-homeboys-fc.png";
-import muranga from "../images/teams/muranga-seal.png";
-import tusker from "../images/teams/tusker.png";
-import bandari from "../images/teams/bandari.png";
-import nairobiUnited from "../images/teams/nairobi-united.png";
-import ulinzi from "../images/teams/Ulinzi Stars FC.webp";
+import kcb from "../Images/teams/K.C.B.png";
+import gorMahia from "../Images/teams/Gor-Mahia.png";
+import afcLeopards from "../Images/teams/fc-leopards.png";
+import kenyaPolice from "../Images/teams/kenya-police-fc.png";
+import apsBomet from "../Images/teams/MIN_ESC_A.P.S. BOMET F.C.png";
+import maraSugar from "../Images/teams/Mara Sugar FC.webp";
+import shabana from "../Images/teams/Shabana FC.webp";
+import kakamega from "../Images/teams/Kakamega-homeboys-fc.png";
+import muranga from "../Images/teams/muranga-seal.png";
+import tusker from "../Images/teams/tusker.png";
+import bandari from "../Images/teams/bandari.png";
+import nairobiUnited from "../Images/teams/nairobi-united.png";
+import ulinzi from "../Images/teams/Ulinzi Stars FC.webp";
 import mathare from "../Images/teams/mathare-united.png";
-import threeK from "../images/teams/3k.png";
-import migori from "../images/teams/migori-youth.png";
-import posta from "../images/teams/posta-ranger.png";
-import mombasa from "../images/teams/mombasa-united.png";
+import threeK from "../Images/teams/3k.png";
+import migori from "../Images/teams/migori-youth.png";
+import posta from "../Images/teams/posta-ranger.png";
+import mombasa from "../Images/teams/mombasa-united.png";
 
 export const teams = {
   "KCB": { name: "KCB", logo: kcb },
