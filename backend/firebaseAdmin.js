@@ -43,7 +43,8 @@ function loadServiceAccount() {
       return credentials;
     } catch (error) {
       throw new Error(
-        `Unable to parse FIREBASE_SERVICE_ACCOUNT_JSON: ${error.message}`
+        `Unable to parse FIREBASE_SERVICE_ACCOUNT_JSON: ${error.message}`,
+        { cause: error }
       );
     }
   }
@@ -85,7 +86,8 @@ function loadServiceAccount() {
     return credentials;
   } catch (error) {
     throw new Error(
-      `Unable to load Firebase service account file: ${error.message}`
+      `Unable to load Firebase service account file: ${error.message}`,
+      { cause: error }
     );
   }
 }
