@@ -6,15 +6,52 @@ const COLLECTIONS = {
   BOOKINGS: "bookings",
   TICKETS: "tickets",
   PAYMENTS: "payments",
+  ISSUES: "customerIssues",
 };
 
 const TOP_LIMIT = 5;
+const ISSUE_CONTEXT_LIMIT = 30;
 
 function comparePerformance(a, b, field) {
   return (
     b[field] - a[field] ||
     a.homeTeam.localeCompare(b.homeTeam)
   );
+}
+
+function issueDateToIso(value) {
+  if (!value) return null;
+
+  if (typeof value.toDate === "function") {
+    return value.toDate().toISOString();
+  }
+
+  if (value instanceof Date) {
+    return value.toISOString();
+  }
+
+  if (typeof value === "string") {
+    const parsed = new Date(value);
+
+    return Number.isNaN(parsed.getTime())
+      ? null
+      : parsed.toISOString();
+  }
+
+  return null;
+}
+
+function redactContactDetails(message) {
+  return String(message || "")
+    .replace(
+      /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
+      "[email redacted]"
+    )
+    .replace(
+      /(?:\+?254|0)\s?\d{3}[\s-]?\d{3}[\s-]?\d{3}\b/g,
+      "[phone redacted]"
+    )
+    .slice(0, 1200);
 }
 
 async function getMatchAnalytics() {
@@ -33,7 +70,6 @@ async function getMatchAnalytics() {
       .get(),
   ]);
 
-  // Create a performance record for every match.
   const matchPerformance = new Map();
 
   matchesSnapshot.docs.forEach((doc) => {
@@ -56,7 +92,6 @@ async function getMatchAnalytics() {
     });
   });
 
-  // Count bookings against their corresponding matches.
   bookingsSnapshot.docs.forEach((doc) => {
     const booking = doc.data();
     const match = matchPerformance.get(booking.matchId);
@@ -70,7 +105,6 @@ async function getMatchAnalytics() {
     }
   });
 
-  // Only valid, issued tickets count as sales.
   ticketsSnapshot.docs.forEach((doc) => {
     const ticket = doc.data();
 
@@ -107,7 +141,6 @@ async function getMatchAnalytics() {
     .sort((a, b) => comparePerformance(a, b, "totalBookings"))
     .slice(0, TOP_LIMIT);
 
-  // Group match performance by the official competition matchday.
   const matchdayMap = new Map();
 
   performance.forEach((match) => {
@@ -170,6 +203,88 @@ async function getMatchAnalytics() {
   };
 }
 
+async function getCustomerIssueAnalytics() {
+  const snapshot = await db
+    .collection(COLLECTIONS.ISSUES)
+    .get();
+
+  const issues = snapshot.docs.map((doc) => doc.data());
+
+  const summary = {
+    total: issues.length,
+    unresolved: issues.filter(
+      (issue) => issue.status !== "resolved"
+    ).length,
+    resolved: issues.filter(
+      (issue) => issue.status === "resolved"
+    ).length,
+    urgent: issues.filter(
+      (issue) =>
+        issue.priority === "urgent" &&
+        issue.status !== "resolved"
+    ).length,
+  };
+
+  const categoryCounts = {};
+  const priorityCounts = {};
+
+  issues.forEach((issue) => {
+    const category = issue.category || "other";
+    const priority = issue.priority || "normal";
+
+    categoryCounts[category] =
+      (categoryCounts[category] || 0) + 1;
+
+    priorityCounts[priority] =
+      (priorityCounts[priority] || 0) + 1;
+  });
+
+  const byCategory = Object.entries(categoryCounts).map(
+    ([category, count]) => ({ category, count })
+  );
+
+  const byPriority = Object.entries(priorityCounts).map(
+    ([priority, count]) => ({ priority, count })
+  );
+
+  const unresolvedIssues = issues
+    .filter((issue) => issue.status !== "resolved")
+    .map((issue) => ({
+      subject: String(issue.subject || "No subject").slice(0, 120),
+      category: issue.category || "other",
+      priority: issue.priority || "normal",
+      status: issue.status || "open",
+      createdAt: issueDateToIso(issue.createdAt),
+      message: redactContactDetails(issue.message),
+    }))
+    .sort((a, b) => {
+      return (
+        new Date(b.createdAt || 0).getTime() -
+        new Date(a.createdAt || 0).getTime()
+      );
+    });
+
+  return {
+    generatedAt: new Date().toISOString(),
+    summary,
+    byCategory,
+    byPriority,
+    unresolvedIssues: unresolvedIssues.slice(
+      0,
+      ISSUE_CONTEXT_LIMIT
+    ),
+    unresolvedIssuesIncluded: Math.min(
+      unresolvedIssues.length,
+      ISSUE_CONTEXT_LIMIT
+    ),
+    unresolvedIssuesOmitted: Math.max(
+      unresolvedIssues.length - ISSUE_CONTEXT_LIMIT,
+      0
+    ),
+  };
+}
+
 module.exports = {
   getMatchAnalytics,
+  getCustomerIssueAnalytics,
 };
