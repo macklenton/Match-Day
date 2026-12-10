@@ -234,11 +234,11 @@ export default function CustomerDashboard() {
         ticketsResponse,
         paymentsResponse,
       ] = await Promise.all([
-        fetch(`${API_URL}/api/customer/tickets`, {
+        fetch(`${API_BASE_URL}/api/customer/tickets`, {
           headers,
         }),
 
-        fetch(`${API_URL}/api/customer/payments`, {
+        fetch(`${API_BASE_URL}/api/customer/payments`, {
           headers,
         }),
       ]);
