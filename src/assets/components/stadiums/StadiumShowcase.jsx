@@ -4,8 +4,8 @@ import { MapPin, Check, ArrowRight } from "lucide-react";
 import nyayoOutside from "../../../Images/stadiums/nyayo-exterior.png";
 import nyayoInside from "../../../Images/stadiums/nyayo-interior.png";
 
-import kasaraniOutside from "../../../Images/stadiums/Kasarani-exterior.png";
-import kasaraniInside from "../../../Images/stadiums/kasarani-interior.png";
+import kasaraniOutside from "../../../Images/stadiums/kasarani-exterior.png";
+import kasaraniInside from "../../../Images/stadiums/Kasarani-interior.png";
 
 import talantaOutside from "../../../Images/stadiums/talanta-exterior.png";
 import talantaInside from "../../../Images/stadiums/talanta-interior.png";
