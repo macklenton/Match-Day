@@ -1,4 +1,3 @@
-
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { auth } from "../assets/firebase/firebase";
@@ -26,24 +25,16 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   const [bookingLoading, setBookingLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const [bookingId, setBookingId] = useState(null);
-  const [paymentId, setPaymentId] = useState(null);
-
   const stadiumName = selectedStadium?.name || "No stadium selected";
+  const matchStands = selectedMatch?.stands;
+  const matchSeatLayout = selectedMatch?.seatLayout;
 
   // --------------------------------------------------
   // LOAD STADIUM AND MATCH-SPECIFIC SEATING CONFIG
   // --------------------------------------------------
 
   useEffect(() => {
-    if (!selectedStadium?.id) {
-      setStadiumConfig(null);
-      setSelectedSeats([]);
-      setSelectedStand("");
-      setBookingId(null);
-      setPaymentId(null);
-      return;
-    }
+    if (!selectedStadium?.id) return;
 
     let active = true;
 
@@ -51,10 +42,6 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
       setLoading(true);
       setError("");
       setStadiumConfig(null);
-      setSelectedSeats([]);
-      setSelectedStand("");
-      setBookingId(null);
-      setPaymentId(null);
 
       try {
         const stadiums = await getStadiums();
@@ -69,17 +56,13 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           );
         }
 
-        // Prefer match-specific stands when configured.
-        // Older matches continue using the stadium configuration.
         const effectiveStands =
-          selectedMatch?.stands?.length > 0
-            ? selectedMatch.stands
-            : firestoreStadium.stands;
+          matchStands?.length > 0 ? matchStands : firestoreStadium.stands;
 
         const effectiveLayout =
-          selectedMatch?.seatLayout?.rows?.length &&
-          Number(selectedMatch?.seatLayout?.seatsPerRow) > 0
-            ? selectedMatch.seatLayout
+          matchSeatLayout?.rows?.length &&
+          Number(matchSeatLayout.seatsPerRow) > 0
+            ? matchSeatLayout
             : firestoreStadium.seatLayout;
 
         if (!effectiveStands?.length) {
@@ -112,10 +95,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
             rows: effectiveLayout.rows,
             seatsPerRow: Number(effectiveLayout.seatsPerRow),
           },
-          configurationSource:
-            selectedMatch?.stands?.length > 0
-              ? "match"
-              : "stadium",
+          configurationSource: matchStands?.length > 0 ? "match" : "stadium",
         };
 
         if (active) {
@@ -135,23 +115,16 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
       }
     };
 
-    loadStadium();
+    // Defer state updates until after the effect has completed.
+    const timer = setTimeout(() => {
+      loadStadium();
+    }, 0);
 
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, [selectedStadium?.id, selectedMatch?.id]);
-
-  // --------------------------------------------------
-  // RESET SELECTION WHEN MATCH CHANGES
-  // --------------------------------------------------
-
-  useEffect(() => {
-    setSelectedSeats([]);
-    setBookingId(null);
-    setPaymentId(null);
-    setError("");
-  }, [selectedMatch?.id]);
+  }, [selectedStadium?.id, selectedMatch?.id, matchStands, matchSeatLayout]);
 
   // --------------------------------------------------
   // SEATING CONFIGURATION
@@ -161,12 +134,9 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   const rows = stadiumConfig?.seatLayout?.rows || [];
   const seatsPerRow = stadiumConfig?.seatLayout?.seatsPerRow || 0;
 
-  const currentStand = stands.find(
-    (stand) => stand.id === selectedStand,
-  );
+  const currentStand = stands.find((stand) => stand.id === selectedStand);
 
-  const getStandPrice = (stand) =>
-    Number(stand?.priceKES ?? stand?.price ?? 0);
+  const getStandPrice = (stand) => Number(stand?.priceKES ?? stand?.price ?? 0);
 
   // Capacity defaults to the full layout for older documents.
   const getStandCapacity = (stand) => {
@@ -249,8 +219,6 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
       return [...previousSeats, seatId];
     });
 
-    setBookingId(null);
-    setPaymentId(null);
     setError("");
   };
 
@@ -279,9 +247,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
   const getSeatNumberFromId = (seatId) => {
     const separatorIndex = seatId.indexOf("-");
 
-    return separatorIndex === -1
-      ? ""
-      : seatId.slice(separatorIndex + 1);
+    return separatorIndex === -1 ? "" : seatId.slice(separatorIndex + 1);
   };
 
   // --------------------------------------------------
@@ -624,9 +590,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
           {/* STADIUM LAYOUT */}
 
           <div className="rounded-xl border border-white/10 bg-[#090B10] p-3 sm:p-6">
-            <div className="mb-5 text-center">
-              {renderStandButton("north")}
-            </div>
+            <div className="mb-5 text-center">{renderStandButton("north")}</div>
 
             <div className="grid grid-cols-[auto_1fr_auto] items-center gap-2 sm:gap-5">
               {renderStandButton("west")}
@@ -652,9 +616,7 @@ function SeatSelection({ selectedStadium, selectedMatch }) {
               {renderStandButton("east")}
             </div>
 
-            <div className="mt-5 text-center">
-              {renderStandButton("south")}
-            </div>
+            <div className="mt-5 text-center">{renderStandButton("south")}</div>
           </div>
 
           {/* SEAT GRID */}

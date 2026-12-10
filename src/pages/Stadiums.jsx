@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { MapPin, CalendarDays, Clock } from "lucide-react";
@@ -26,12 +25,12 @@ function Stadiums() {
   // Manual selection for customers browsing stadiums
   const [selectedStadium, setSelectedStadium] = useState(null);
 
-  // Determine which stadium should be displayed
-  const activeStadium = match ? matchStadium : selectedStadium;
-
   // Automatically scroll to seat selection when booking a match
+  const matchId = match?.id ?? null;
+  const matchStadiumId = matchStadium?.id ?? null;
+
   useEffect(() => {
-    if (!match || !matchStadium) return;
+    if (!matchId || !matchStadiumId) return;
 
     const timer = setTimeout(() => {
       seatSelectionRef.current?.scrollIntoView({
@@ -41,7 +40,7 @@ function Stadiums() {
     }, 200);
 
     return () => clearTimeout(timer);
-  }, [match?.id, matchStadium?.id]);
+  }, [matchId, matchStadiumId]);
 
   // Manual stadium selection
   const handleSelectStadium = (stadium) => {
@@ -74,7 +73,6 @@ function Stadiums() {
     return (
       <main className="min-h-screen bg-[#090B10] px-4 py-12 text-white md:px-10 lg:px-16">
         <div className="mx-auto max-w-7xl">
-
           {/* Selected match information */}
           <div className="mb-8 rounded-2xl border border-[#303846] bg-[#181E29] p-6">
             <p className="mb-2 text-sm font-semibold uppercase tracking-widest text-[#C6F36B]">
@@ -82,13 +80,11 @@ function Stadiums() {
             </p>
 
             <h1 className="text-2xl font-bold md:text-3xl">
-              {match.homeTeam}{" "}
-              <span className="text-[#C6F36B]">vs</span>{" "}
+              {match.homeTeam} <span className="text-[#C6F36B]">vs</span>{" "}
               {match.awayTeam}
             </h1>
 
             <div className="mt-5 grid gap-4 sm:grid-cols-3">
-
               {/* Match date */}
               <div className="flex items-center gap-3">
                 <CalendarDays className="text-[#C6F36B]" size={20} />
@@ -123,7 +119,6 @@ function Stadiums() {
                   </p>
                 </div>
               </div>
-
             </div>
           </div>
 
@@ -142,13 +137,12 @@ function Stadiums() {
                 </h2>
 
                 <p className="mt-2 text-sm text-gray-400">
-                  Seat selection is unavailable until the venue for this
-                  match has been confirmed.
+                  Seat selection is unavailable until the venue for this match
+                  has been confirmed.
                 </p>
               </div>
             )}
           </div>
-
         </div>
       </main>
     );
@@ -159,7 +153,6 @@ function Stadiums() {
   // =====================================
   return (
     <main className="min-h-screen bg-[#090B10]">
-
       <StadiumShowcase
         selectedStadium={selectedStadium}
         onSelectStadium={handleSelectStadium}
@@ -172,7 +165,6 @@ function Stadiums() {
           selectedMatch={null}
         />
       </div>
-
     </main>
   );
 }
