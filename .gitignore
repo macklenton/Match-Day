@@ -27,3 +27,5 @@ backend/.env
 # Firebase Admin service account credentials
 serviceAccount*.json
 *-firebase-adminsdk-*.json
+.vercel
+.env*
