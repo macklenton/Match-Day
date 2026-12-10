@@ -1819,7 +1819,7 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
     });
 
     // Process callbacks that may have arrived before the payment update.
-    void retryPendingCallbacks();
+    
 
     return res.json({
       success: true,
@@ -3238,19 +3238,74 @@ app.post(
 );
 
 // --------------------------------------------------
-// START SERVER
+// VERCEL CRON: RETRY PENDING M-PESA CALLBACKS
 // --------------------------------------------------
 
-const server = app.listen(PORT, () => {
-  console.log(`MATCHDAY backend running on port ${PORT}`);
-  console.log(`M-Pesa environment: ${MPESA_ENV}`);
+function isAuthorizedCronRequest(req) {
+  const secret = process.env.CRON_SECRET;
+  const authorization = req.get("authorization") || "";
 
-  // Recover callbacks after server restarts.
-  void retryPendingCallbacks();
+  if (!secret) {
+    return false;
+  }
 
-  setInterval(() => {
-    void retryPendingCallbacks();
-  }, CALLBACK_RETRY_MS);
+  const expected = Buffer.from(`Bearer ${secret}`);
+  const received = Buffer.from(authorization);
+
+  return (
+    received.length === expected.length &&
+    crypto.timingSafeEqual(received, expected)
+  );
+}
+
+app.get("/api/cron/retry-mpesa-callbacks", async (req, res) => {
+  if (!isAuthorizedCronRequest(req)) {
+    return res.status(401).json({
+      success: false,
+      message: "Unauthorized.",
+    });
+  }
+
+  try {
+    await retryPendingCallbacks();
+
+    return res.json({
+      success: true,
+      message: "M-Pesa callback retry sweep completed.",
+    });
+  } catch (error) {
+    console.error("Scheduled callback retry failed:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Callback retry sweep failed.",
+    });
+  }
 });
+
+
+
+// --------------------------------------------------
+// SERVER STARTUP: LOCAL DEVELOPMENT AND VERCEL
+// --------------------------------------------------
+
+let server = null;
+
+// Vercel manages the HTTP server itself.
+// Only start a listener during local development.
+if (!process.env.VERCEL) {
+  server = app.listen(PORT, () => {
+    console.log(`MATCHDAY backend running on port ${PORT}`);
+    console.log(`M-Pesa environment: ${MPESA_ENV}`);
+
+    // Recover callbacks after local server restarts.
+    void retryPendingCallbacks();
+
+    // Keep automatic retries during local development.
+    setInterval(() => {
+      void retryPendingCallbacks();
+    }, CALLBACK_RETRY_MS);
+  });
+}
 
 module.exports = { app, server };
