@@ -15,7 +15,7 @@ import MatchList from "./MatchList";
 import MatchForm from "./MatchForm";
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "http://localhost:5000";
+  import.meta.env.VITE_API_URL || "../../../config/api";
 
 export default function MatchManagement() {
   const [matches, setMatches] = useState([]);
