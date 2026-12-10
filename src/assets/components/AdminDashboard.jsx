@@ -13,10 +13,7 @@ import MatchManagement from "./admin/MatchManagement";
 // --------------------------------------------------
 // API CONFIGURATION
 // --------------------------------------------------
-
-const API_BASE_URL = (
-  import.meta.env.VITE_API_URL || "../../config/api"
-).replace(/\/$/, "");
+import API_BASE_URL from "../../config/api";
 
 // --------------------------------------------------
 // PAYMENT EVIDENCE HELPERS

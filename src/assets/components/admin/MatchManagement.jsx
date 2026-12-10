@@ -13,9 +13,7 @@ import { getMatches, getStadiums } from "../../firebase/matchService";
 
 import MatchList from "./MatchList";
 import MatchForm from "./MatchForm";
-
-const API_BASE_URL =
-  import.meta.env.VITE_API_URL || "../../../config/api";
+import API_BASE_URL from "../../../config/api";
 
 export default function MatchManagement() {
   const [matches, setMatches] = useState([]);

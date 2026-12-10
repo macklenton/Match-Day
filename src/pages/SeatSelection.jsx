@@ -13,7 +13,7 @@ import {
   Clock,
 } from "lucide-react";
 
-const API_BASE_URL = "../config/api";
+import API_BASE_URL from "../config/api";
 
 function SeatSelection({ selectedStadium, selectedMatch }) {
   const navigate = useNavigate();

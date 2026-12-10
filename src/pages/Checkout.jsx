@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 
 // Must match the backend URL used in SeatSelection.jsx.
-const API_BASE_URL = "../config/api";
+import API_BASE_URL from "../config/api";
 
 // --------------------------------------------------
 // SAFELY READ BACKEND RESPONSES

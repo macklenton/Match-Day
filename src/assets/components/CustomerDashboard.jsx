@@ -36,10 +36,7 @@ import CustomerProfile from "./customer/CustomerProfile";
 // --------------------------------------------------
 // API CONFIGURATION
 // --------------------------------------------------
-
-const API_URL = (
-  import.meta.env.VITE_API_URL || "../../config/api"
-).replace(/\/$/, "");
+import API_BASE_URL from "../../config/api";
 
 // --------------------------------------------------
 // GENERAL HELPERS
