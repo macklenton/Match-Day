@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import {
   ArrowRight,
@@ -8,8 +7,10 @@ import {
   MessageCircle,
   Send,
   ShieldCheck,
+  Loader2,
+  CheckCircle2,
 } from "lucide-react";
-
+import API_BASE_URL from "../config/api";
 const initialForm = {
   name: "",
   email: "",
@@ -20,6 +21,8 @@ const initialForm = {
 export default function Contact() {
   const [form, setForm] = useState(initialForm);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [success, setSuccess] = useState("");
 
   const handleChange = (event) => {
     const { name, value } = event.target;
@@ -32,8 +35,10 @@ export default function Contact() {
     setError("");
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
+
+    if (loading) return;
 
     if (!form.name.trim() || !form.email.trim() || !form.message.trim()) {
       setError("Please complete all required fields.");
@@ -45,18 +50,51 @@ export default function Contact() {
       return;
     }
 
-    const subject = encodeURIComponent(
-      `[MATCHDAY] ${form.subject}`,
-    );
+    setLoading(true);
+    setError("");
+    setSuccess("");
 
-    const body = encodeURIComponent(
-      `Name: ${form.name}\nEmail: ${form.email}\n\nMessage:\n${form.message}`,
-    );
+    const categoryMap = {
+      "General enquiry": "general",
+      "Booking assistance": "booking",
+      "Payment issue": "payment",
+      "Ticket enquiry": "ticket",
+      "Feedback or suggestion": "feedback",
+      Other: "other",
+    };
 
-    window.location.href =
-      `mailto:support@matchday.co.ke?subject=${subject}&body=${body}`;
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/issues`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          name: form.name.trim(),
+          email: form.email.trim().toLowerCase(),
+          subject: form.subject,
+          category: categoryMap[form.subject] || "other",
+          message: form.message.trim(),
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to submit your message.");
+      }
+
+      setSuccess(
+        data.message || "Your message has been submitted successfully.",
+      );
+
+      setForm(initialForm);
+    } catch (err) {
+      setError(err.message || "Something went wrong. Please try again.");
+    } finally {
+      setLoading(false);
+    }
   };
-
   return (
     <main className="min-h-screen bg-[#090B10] text-white">
       {/* HERO */}
@@ -72,15 +110,12 @@ export default function Contact() {
 
             <h1 className="text-4xl font-black leading-tight sm:text-5xl md:text-6xl">
               LET'S TALK
-              <span className="block text-[#C6F36B]">
-                MATCHDAY.
-              </span>
+              <span className="block text-[#C6F36B]">MATCHDAY.</span>
             </h1>
 
-            <p className="mt-6 max-w-2xl text-base leading-8 text-gray-400">
-              Have a question about tickets, bookings or an upcoming match?
-              Get in touch with our team. We're here to help make your
-              matchday experience better.
+            <p className="mt-3 text-sm leading-7 text-gray-400">
+              Submit your enquiry directly to MATCHDAY. Our support team will
+              review your message and work towards resolving it.
             </p>
           </div>
         </div>
@@ -94,13 +129,11 @@ export default function Contact() {
             Contact Information
           </p>
 
-          <h2 className="mt-4 text-3xl font-black">
-            GET IN TOUCH
-          </h2>
+          <h2 className="mt-4 text-3xl font-black">GET IN TOUCH</h2>
 
           <p className="mt-5 text-sm leading-8 text-gray-400">
-            Whether you need help with a booking, want to ask a question
-            or have feedback about MATCHDAY, we'd like to hear from you.
+            Whether you need help with a booking, want to ask a question or have
+            feedback about MATCHDAY, we'd like to hear from you.
           </p>
 
           <div className="mt-9 space-y-5">
@@ -113,9 +146,7 @@ export default function Contact() {
               </div>
 
               <div>
-                <p className="text-sm font-bold text-white">
-                  Email Support
-                </p>
+                <p className="text-sm font-bold text-white">Email Support</p>
 
                 <p className="mt-2 text-sm text-gray-400 group-hover:text-[#C6F36B]">
                   support@matchday.co.ke
@@ -133,13 +164,9 @@ export default function Contact() {
               </div>
 
               <div>
-                <p className="text-sm font-bold text-white">
-                  Location
-                </p>
+                <p className="text-sm font-bold text-white">Location</p>
 
-                <p className="mt-2 text-sm text-gray-400">
-                  Kenya
-                </p>
+                <p className="mt-2 text-sm text-gray-400">Kenya</p>
 
                 <p className="mt-1 text-xs text-gray-500">
                   Supporting Kenyan football supporters.
@@ -178,8 +205,8 @@ export default function Contact() {
             </div>
 
             <p className="mt-3 text-sm leading-7 text-gray-400">
-              Include your booking reference in your email if you're
-              contacting us about an existing ticket or payment.
+              Include your booking reference in your email if you're contacting
+              us about an existing ticket or payment.
             </p>
           </div>
         </div>
@@ -191,13 +218,11 @@ export default function Contact() {
               Send an Enquiry
             </p>
 
-            <h2 className="mt-3 text-2xl font-black">
-              SEND US A MESSAGE
-            </h2>
+            <h2 className="mt-3 text-2xl font-black">SEND US A MESSAGE</h2>
 
             <p className="mt-3 text-sm leading-7 text-gray-400">
-              Fill in the details below. Your default email application
-              will open with your message prepared for sending.
+              Fill in the details below and submit your enquiry directly to our
+              support system. Our team will review it.
             </p>
           </div>
 
@@ -294,18 +319,37 @@ export default function Contact() {
                 {error}
               </p>
             )}
+            {success && (
+              <div
+                role="status"
+                className="flex items-start gap-3 rounded-lg border border-[#C6F36B]/20 bg-[#C6F36B]/10 px-4 py-3 text-sm text-[#C6F36B]"
+              >
+                <CheckCircle2 size={19} className="mt-0.5 shrink-0" />
+                <span>{success}</span>
+              </div>
+            )}
 
             <button
               type="submit"
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#C6F36B] px-6 py-4 text-sm font-bold text-black transition hover:-translate-y-0.5 hover:bg-[#b5e653]"
+              disabled={loading}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#C6F36B] px-6 py-4 text-sm font-bold text-black transition hover:-translate-y-0.5 hover:bg-[#b5e653] disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Prepare Email
-              <Send size={17} />
+              {loading ? (
+                <>
+                  <Loader2 size={17} className="animate-spin" />
+                  Submitting...
+                </>
+              ) : (
+                <>
+                  Submit Message
+                  <Send size={17} />
+                </>
+              )}
             </button>
 
             <p className="text-center text-xs leading-6 text-gray-500">
-              This form opens your default email application. It does not
-              submit messages directly to the MATCHDAY server.
+              Your enquiry will be securely submitted to MATCHDAY for support
+              review.
             </p>
           </form>
         </div>
