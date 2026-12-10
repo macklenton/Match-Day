@@ -4,6 +4,7 @@ import {
   LayoutDashboard,
   CalendarDays,
   CreditCard,
+  Bot,
   Menu,
   X,
   ShieldCheck,
@@ -24,6 +25,11 @@ const navigationItems = [
     id: "payments",
     label: "Payment Management",
     icon: CreditCard,
+  },
+  {
+    id: "ai-assistant",
+    label: "AI Assistant",
+    icon: Bot,
   },
 ];
 

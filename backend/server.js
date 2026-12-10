@@ -10,7 +10,7 @@ dotenv.config({ path: path.join(__dirname, ".env") });
 
 const { adminAuth, db } = require("./firebaseAdmin");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
-
+const createAiRoutes = require("./ai/aiRoutes");
 // --------------------------------------------------
 // ENVIRONMENT
 // --------------------------------------------------
@@ -105,7 +105,17 @@ function verifyAdmin(req, res, next) {
 
   return next();
 }
+// --------------------------------------------------
+// ADMIN: MATCHDAY AI ROUTES
+// --------------------------------------------------
 
+app.use(
+  "/api/admin/ai",
+  createAiRoutes({
+    verifyFirebaseToken,
+    verifyAdmin,
+  })
+);
 // --------------------------------------------------
 // GENERAL HELPERS
 // --------------------------------------------------
@@ -757,6 +767,7 @@ app.get("/", (req, res) => {
     environment: MPESA_ENV,
   });
 });
+
 
 // --------------------------------------------------
 // ADMIN: MATCH MANAGEMENT
@@ -3272,7 +3283,7 @@ app.get("/api/cron/retry-mpesa-callbacks", async (req, res) => {
     return res.json({
       success: true,
       message: "M-Pesa callback retry sweep completed.",
-    });
+    });a
   } catch (error) {
     console.error("Scheduled callback retry failed:", error.message);
 

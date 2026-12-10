@@ -14,7 +14,7 @@ import MatchManagement from "./admin/MatchManagement";
 // API CONFIGURATION
 // --------------------------------------------------
 import API_BASE_URL from "../../config/api";
-
+import AIChatAssistant from "./admin/AIChatAssistant";
 // --------------------------------------------------
 // PAYMENT EVIDENCE HELPERS
 // --------------------------------------------------
@@ -696,7 +696,6 @@ export default function AdminDashboard() {
   // ADMIN DASHBOARD INTERFACE
   // --------------------------------------------------
 
-  
   // --------------------------------------------------
   // ADMIN DASHBOARD INTERFACE
   // --------------------------------------------------
@@ -711,7 +710,6 @@ export default function AdminDashboard() {
       {/* Main dashboard content */}
       <div className="min-h-screen md:ml-64 px-4 py-8 md:px-8">
         <div className="max-w-7xl mx-auto">
-
           <AdminHeader
             refreshing={refreshing}
             onRefresh={() => loadPayments(true)}
@@ -794,6 +792,22 @@ export default function AdminDashboard() {
               />
             </section>
           )}
+          {/* AI ASSISTANT */}
+          {activeSection === "ai-assistant" && (
+            <section>
+              <div className="mb-7">
+                <h2 className="text-2xl font-bold text-white">
+                  MATCHDAY AI Assistant
+                </h2>
+
+                <p className="text-sm text-gray-400 mt-2">
+                  Ask questions about ticket sales, bookings and payments.
+                </p>
+              </div>
+
+              <AIChatAssistant />
+            </section>
+          )}
 
           <footer className="border-t border-[#262E3D] mt-10 pt-6 pb-4">
             <p className="text-xs text-gray-500 text-center">
@@ -801,10 +815,8 @@ export default function AdminDashboard() {
               confirmed revenue.
             </p>
           </footer>
-
         </div>
       </div>
     </main>
   );
-
 }
