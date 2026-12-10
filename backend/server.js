@@ -11,6 +11,7 @@ dotenv.config({ path: path.join(__dirname, ".env") });
 const { adminAuth, db } = require("./firebaseAdmin");
 const { FieldValue, Timestamp } = require("firebase-admin/firestore");
 const createAiRoutes = require("./ai/aiRoutes");
+const createIssueRoutes = require("./issues/issueRoutes");
 // --------------------------------------------------
 // ENVIRONMENT
 // --------------------------------------------------
@@ -45,7 +46,7 @@ const CALLBACK_BATCH_SIZE = 25;
 app.use(
   cors({
     origin: process.env.FRONTEND_URL || "http://localhost:5173",
-    methods: ["GET", "POST", "PUT", "OPTIONS"],
+    methods: ["GET", "POST", "PUT", "PATCH", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
   }),
 );
@@ -112,6 +113,15 @@ function verifyAdmin(req, res, next) {
 app.use(
   "/api/admin/ai",
   createAiRoutes({
+    verifyFirebaseToken,
+    verifyAdmin,
+  })
+);
+app.use(
+  "/api",
+  createIssueRoutes({
+    db,
+    FieldValue,
     verifyFirebaseToken,
     verifyAdmin,
   })
@@ -3283,7 +3293,7 @@ app.get("/api/cron/retry-mpesa-callbacks", async (req, res) => {
     return res.json({
       success: true,
       message: "M-Pesa callback retry sweep completed.",
-    });a
+    });
   } catch (error) {
     console.error("Scheduled callback retry failed:", error.message);
 
