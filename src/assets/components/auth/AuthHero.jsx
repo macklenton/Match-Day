@@ -1,6 +1,6 @@
 
 
-import stadiumHero from "../../../images/auth-hero.bg.jpg";
+import stadiumHero from "../../../Images/auth-hero.bg.jpg";
 
 export default function AuthHero({ homeHref = "/" }) {
   return (

@@ -1,7 +1,7 @@
 import kcb from "../Images/teams/K.C.B.png";
 import gorMahia from "../Images/teams/Gor-Mahia.png";
 import afcLeopards from "../Images/teams/fc-leopards.png";
-import kenyaPolice from "../Images/teams/kenya-police-fc.png";
+import kenyaPolice from "../Images/teams/Kenya-police-fc.png";
 import apsBomet from "../Images/teams/MIN_ESC_A.P.S. BOMET F.C.png";
 import maraSugar from "../Images/teams/Mara Sugar FC.webp";
 import shabana from "../Images/teams/Shabana FC.webp";
