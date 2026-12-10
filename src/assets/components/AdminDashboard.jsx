@@ -15,6 +15,8 @@ import MatchManagement from "./admin/MatchManagement";
 // --------------------------------------------------
 import API_BASE_URL from "../../config/api";
 import AIChatAssistant from "./admin/AIChatAssistant";
+import CustomerIssues from "./admin/CustomerIssues";
+import IssueAnalytics from "./admin/IssueAnalytics";
 // --------------------------------------------------
 // PAYMENT EVIDENCE HELPERS
 // --------------------------------------------------
@@ -696,10 +698,6 @@ export default function AdminDashboard() {
   // ADMIN DASHBOARD INTERFACE
   // --------------------------------------------------
 
-  // --------------------------------------------------
-  // ADMIN DASHBOARD INTERFACE
-  // --------------------------------------------------
-
   return (
     <main className="min-h-screen bg-[#090B10]">
       <AdminSidebar
@@ -790,6 +788,39 @@ export default function AdminDashboard() {
                 onApprove={approvePayment}
                 onReject={rejectPayment}
               />
+            </section>
+          )}
+          {/* CUSTOMER ISSUES */}
+          {activeSection === "customer-issues" && (
+            <section>
+              <div className="mb-7">
+                <h2 className="text-2xl font-bold text-white">
+                  Customer Issues
+                </h2>
+                <p className="mt-2 text-sm text-gray-400">
+                  Review customer complaints, prioritise urgent enquiries and
+                  track resolutions.
+                </p>
+              </div>
+
+              <CustomerIssues />
+            </section>
+          )}
+
+          {/* ISSUE ANALYTICS */}
+          {activeSection === "issue-analytics" && (
+            <section>
+              <div className="mb-7">
+                <h2 className="text-2xl font-bold text-white">
+                  Customer Issue Analytics
+                </h2>
+                <p className="mt-2 text-sm text-gray-400">
+                  Analyse recurring complaints, issue priorities and resolution
+                  trends.
+                </p>
+              </div>
+
+              <IssueAnalytics />
             </section>
           )}
           {/* AI ASSISTANT */}
