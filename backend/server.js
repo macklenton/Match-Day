@@ -780,6 +780,90 @@ app.get("/", (req, res) => {
 
 
 // --------------------------------------------------
+// PUBLIC: SEAT AVAILABILITY
+// --------------------------------------------------
+
+app.get("/api/seat-availability", async (req, res) => {
+  try {
+    const matchId = String(req.query.matchId || "").trim();
+
+    if (!matchId || matchId.length > 150 || matchId.includes("/")) {
+      return res.status(400).json({
+        success: false,
+        message: "A valid matchId is required.",
+      });
+    }
+
+    const snapshot = await db
+      .collection(SEAT_LOCKS)
+      .where("matchId", "==", matchId)
+      .get();
+
+    const seats = {};
+    const now = Date.now();
+
+    snapshot.forEach((doc) => {
+      const lock = doc.data();
+      const seatId = lock.seatId;
+
+      if (!seatId || typeof seatId !== "string") return;
+
+      // Permanently sold seats.
+      if (lock.status === "sold") {
+        seats[seatId] = "sold";
+        return;
+      }
+
+      // Payment has started or is awaiting confirmation.
+      if (
+        lock.status === "payment_initiating" ||
+        lock.status === "payment_pending"
+      ) {
+        seats[seatId] = lock.status;
+        return;
+      }
+
+      // Only show holds that have not expired.
+      if (lock.status === "held") {
+        const expiresAt = lock.expiresAt;
+
+        const expiryTime =
+          expiresAt && typeof expiresAt.toMillis === "function"
+            ? expiresAt.toMillis()
+            : expiresAt instanceof Date
+              ? expiresAt.getTime()
+              : null;
+
+        if (expiryTime !== null && expiryTime > now) {
+          seats[seatId] = "held";
+        }
+
+        return;
+      }
+
+      // Unknown lock states must not silently become available.
+      if (lock.status) {
+        seats[seatId] = "reserved";
+      }
+    });
+
+    return res.json({
+      success: true,
+      seats,
+    });
+  } catch (error) {
+    console.error("Seat availability error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load seat availability.",
+    });
+  }
+});
+
+
+
+// --------------------------------------------------
 // ADMIN: MATCH MANAGEMENT
 // --------------------------------------------------
 
