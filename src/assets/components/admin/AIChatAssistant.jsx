@@ -289,7 +289,7 @@ export default function AIChatAssistant() {
 
           <div className="min-w-0">
             <h3 className="font-semibold text-white">
-              MATCHDAY AI Assistant
+              AI Assistant
             </h3>
             <p className="text-xs text-gray-400 sm:text-sm">
               Your platform intelligence and analytics assistant.
