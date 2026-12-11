@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -23,9 +22,7 @@ import { useNavigate } from "react-router-dom";
 import { auth } from "../firebase/firebase";
 
 // CUSTOMER COMPONENTS
-import CustomerSidebar, {
-  navigation,
-} from "./customer/CustomerSidebar";
+import CustomerSidebar, { navigation } from "./customer/CustomerSidebar";
 
 import CustomerHeader from "./customer/CustomerHeader";
 import StatusBadge from "./customer/StatusBadge";
@@ -69,12 +66,10 @@ function displayText(value, fallback = "N/A") {
         item !== null &&
         item !== undefined &&
         typeof item !== "object" &&
-        String(item).trim() !== ""
+        String(item).trim() !== "",
     );
 
-    return foundValue !== undefined
-      ? String(foundValue)
-      : fallback;
+    return foundValue !== undefined ? String(foundValue) : fallback;
   }
 
   return String(value);
@@ -89,10 +84,7 @@ function formatDate(value) {
     date = new Date(value.seconds * 1000);
   } else if (value?._seconds) {
     date = new Date(value._seconds * 1000);
-  } else if (
-    typeof value === "object" &&
-    typeof value.toDate === "function"
-  ) {
+  } else if (typeof value === "object" && typeof value.toDate === "function") {
     date = value.toDate();
   } else {
     date = new Date(value);
@@ -112,9 +104,7 @@ function formatDate(value) {
 function formatMoney(amount) {
   const value = Number(amount);
 
-  return `KES ${
-    (Number.isFinite(value) ? value : 0).toLocaleString("en-KE")
-  }`;
+  return `KES ${(Number.isFinite(value) ? value : 0).toLocaleString("en-KE")}`;
 }
 
 // --------------------------------------------------
@@ -124,7 +114,7 @@ function formatMoney(amount) {
 function getTicketIdentifier(ticket) {
   return displayText(
     ticket.ticketNumber || ticket.ticketId || ticket.id,
-    "Ticket"
+    "Ticket",
   );
 }
 
@@ -134,29 +124,23 @@ function getTicketStadium(ticket) {
       ticket.stadiumName ||
       ticket.stadiumLocation ||
       ticket.match?.stadium,
-    "Stadium unavailable"
+    "Stadium unavailable",
   );
 }
 
 function getTicketKickoff(ticket) {
   return displayText(
-    ticket.kickoffTime ||
-      ticket.kickoff ||
-      ticket.match?.kickoff,
-    "Time unavailable"
+    ticket.kickoffTime || ticket.kickoff || ticket.match?.kickoff,
+    "Time unavailable",
   );
 }
 
 function getSeatDetails(ticket) {
   const seat =
-    ticket?.seat && typeof ticket.seat === "object"
-      ? ticket.seat
-      : {};
+    ticket?.seat && typeof ticket.seat === "object" ? ticket.seat : {};
 
   const stand =
-    ticket?.stand && typeof ticket.stand === "object"
-      ? ticket.stand
-      : {};
+    ticket?.stand && typeof ticket.stand === "object" ? ticket.stand : {};
 
   const seatValue =
     seat.seatNumber ||
@@ -219,9 +203,7 @@ export default function CustomerDashboard() {
       setError("");
 
       if (!user) {
-        throw new Error(
-          "Please sign in to view your dashboard."
-        );
+        throw new Error("Please sign in to view your dashboard.");
       }
 
       const token = await user.getIdToken();
@@ -230,10 +212,7 @@ export default function CustomerDashboard() {
         Authorization: `Bearer ${token}`,
       };
 
-      const [
-        ticketsResponse,
-        paymentsResponse,
-      ] = await Promise.all([
+      const [ticketsResponse, paymentsResponse] = await Promise.all([
         fetch(`${API_BASE_URL}/api/customer/tickets`, {
           headers,
         }),
@@ -244,53 +223,50 @@ export default function CustomerDashboard() {
       ]);
 
       if (!ticketsResponse.ok) {
-        const result = await ticketsResponse
-          .json()
-          .catch(() => ({}));
+        const result = await ticketsResponse.json().catch(() => ({}));
 
         throw new Error(
-          result.error ||
-            result.message ||
-            "Unable to load your tickets."
+          result.error || result.message || "Unable to load your tickets.",
         );
       }
 
       if (!paymentsResponse.ok) {
-        const result = await paymentsResponse
-          .json()
-          .catch(() => ({}));
+        const result = await paymentsResponse.json().catch(() => ({}));
 
         throw new Error(
-          result.error ||
-            result.message ||
-            "Unable to load your payments."
+          result.error || result.message || "Unable to load your payments.",
         );
       }
 
       const ticketsData = await ticketsResponse.json();
       const paymentsData = await paymentsResponse.json();
 
-      setTickets(
-        Array.isArray(ticketsData.tickets)
-          ? ticketsData.tickets
-          : []
-      );
+      setTickets(Array.isArray(ticketsData.tickets) ? ticketsData.tickets : []);
 
       setPayments(
-        Array.isArray(paymentsData.payments)
-          ? paymentsData.payments
-          : []
+        Array.isArray(paymentsData.payments) ? paymentsData.payments : [],
+      );
+
+      const customerPayments = Array.isArray(paymentsData.payments)
+        ? paymentsData.payments
+        : [];
+
+      const latestMpesaPayment = customerPayments.find(
+        (payment) => payment.phoneNumber,
       );
 
       setProfile({
         name: user.displayName || "MATCHDAY Customer",
         email: user.email || "",
-        phone: user.phoneNumber || "",
+        phone: user.phoneNumber || latestMpesaPayment?.phoneNumber || "",
+        phoneSource: user.phoneNumber
+          ? "account"
+          : latestMpesaPayment?.phoneNumber
+            ? "payment"
+            : "unavailable",
       });
     } catch (err) {
-      setError(
-        err.message || "Unable to load your dashboard."
-      );
+      setError(err.message || "Unable to load your dashboard.");
     } finally {
       setLoading(false);
     }
@@ -301,34 +277,31 @@ export default function CustomerDashboard() {
   // ----------------------------------------------
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(
-      auth,
-      (user) => {
-        if (!user) {
-          setProfile(null);
-          setTickets([]);
-          setPayments([]);
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      if (!user) {
+        setProfile(null);
+        setTickets([]);
+        setPayments([]);
 
-          setSelectedTicket(null);
-          setSelectedQr("");
-          setQrError("");
+        setSelectedTicket(null);
+        setSelectedQr("");
+        setQrError("");
 
-          setSearchTerm("");
-          setMobileMenuOpen(false);
-          setError("");
+        setSearchTerm("");
+        setMobileMenuOpen(false);
+        setError("");
 
-          setLoading(false);
+        setLoading(false);
 
-          navigate("/login", {
-            replace: true,
-          });
+        navigate("/login", {
+          replace: true,
+        });
 
-          return;
-        }
-
-        loadDashboard(user);
+        return;
       }
-    );
+
+      loadDashboard(user);
+    });
 
     return () => unsubscribe();
   }, [loadDashboard, navigate]);
@@ -339,56 +312,77 @@ export default function CustomerDashboard() {
 
   const completedPayments = useMemo(() => {
     return payments.filter((payment) =>
-      [
-        "verified",
-        "paid",
-        "completed",
-        "success",
-      ].includes(
-        String(payment.status || "").toLowerCase()
-      )
+      ["verified", "paid", "completed", "success"].includes(
+        String(payment.status || "").toLowerCase(),
+      ),
     );
   }, [payments]);
 
   const upcomingTickets = useMemo(() => {
-    return tickets.filter((ticket) => {
-      const status = String(
-        ticket.status || ""
-      ).toLowerCase();
+    const now = new Date();
 
-      const rawDate =
-        ticket.matchDate || ticket.match?.date;
+    const getMatchDate = (ticket) => {
+      const rawDate = ticket.matchDate || ticket.match?.date;
 
-      if (
-        ["used", "cancelled", "expired"].includes(status)
-      ) {
-        return false;
+      if (!rawDate) return null;
+
+      if (typeof rawDate.toDate === "function") {
+        const date = rawDate.toDate();
+        return Number.isNaN(date.getTime()) ? null : date;
       }
 
-      if (!rawDate) {
-        return true;
+      if (typeof rawDate === "object") {
+        const seconds = rawDate.seconds ?? rawDate._seconds;
+
+        if (typeof seconds === "number") {
+          const date = new Date(seconds * 1000);
+          return Number.isNaN(date.getTime()) ? null : date;
+        }
       }
 
-      let matchDate;
+      if (typeof rawDate === "string") {
+        // Interpret date-only match dates using Kenya local time.
+        if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+          const kickoff = String(
+            ticket.kickoff || ticket.match?.time || "00:00",
+          ).slice(0, 5);
 
-      if (rawDate?.seconds) {
-        matchDate = new Date(rawDate.seconds * 1000);
-      } else if (rawDate?._seconds) {
-        matchDate = new Date(rawDate._seconds * 1000);
-      } else if (
-        typeof rawDate === "object" &&
-        typeof rawDate.toDate === "function"
-      ) {
-        matchDate = rawDate.toDate();
-      } else {
-        matchDate = new Date(rawDate);
+          const date = new Date(`${rawDate}T${kickoff}:00+03:00`);
+
+          return Number.isNaN(date.getTime()) ? null : date;
+        }
+
+        const date = new Date(rawDate);
+        return Number.isNaN(date.getTime()) ? null : date;
       }
 
-      return (
-        !Number.isNaN(matchDate.getTime()) &&
-        matchDate >= new Date()
-      );
-    });
+      return null;
+    };
+
+    return tickets
+      .filter((ticket) => {
+        const status = String(ticket.status || "")
+          .trim()
+          .toLowerCase();
+
+        // These are ticket statuses, not payment statuses.
+        const isValidTicket = [
+          "valid",
+          "active",
+          "confirmed",
+          "issued",
+        ].includes(status);
+
+        if (!isValidTicket) return false;
+
+        const matchDate = getMatchDate(ticket);
+
+        // Do not count tickets with missing or invalid match dates.
+        return matchDate !== null && matchDate > now;
+      })
+      .sort((a, b) => {
+        return getMatchDate(a).getTime() - getMatchDate(b).getTime();
+      });
   }, [tickets]);
 
   const filteredTickets = useMemo(() => {
@@ -413,9 +407,7 @@ export default function CustomerDashboard() {
       ];
 
       return searchableValues.some((value) =>
-        displayText(value, "")
-          .toLowerCase()
-          .includes(search)
+        displayText(value, "").toLowerCase().includes(search),
       );
     });
   }, [tickets, searchTerm]);
@@ -427,7 +419,7 @@ export default function CustomerDashboard() {
   async function getTicketQr(ticket) {
     if (!ticket.qrToken) {
       throw new Error(
-        "This ticket does not have a secure QR token yet. Please contact MATCHDAY support."
+        "This ticket does not have a secure QR token yet. Please contact MATCHDAY support.",
       );
     }
 
@@ -447,9 +439,7 @@ export default function CustomerDashboard() {
       const qr = await getTicketQr(ticket);
       setSelectedQr(qr);
     } catch (err) {
-      setQrError(
-        err.message || "Unable to generate ticket QR code."
-      );
+      setQrError(err.message || "Unable to generate ticket QR code.");
     }
   }
 
@@ -467,8 +457,7 @@ export default function CustomerDashboard() {
     try {
       setDownloading(true);
 
-      const ticketIdentifier =
-        getTicketIdentifier(ticket);
+      const ticketIdentifier = getTicketIdentifier(ticket);
 
       const seatDetails = getSeatDetails(ticket);
 
@@ -493,15 +482,12 @@ export default function CustomerDashboard() {
       pdf.setFontSize(15);
 
       pdf.text(
-        `${displayText(
-          ticket.homeTeam,
-          "Home Team"
-        )} VS ${displayText(
+        `${displayText(ticket.homeTeam, "Home Team")} VS ${displayText(
           ticket.awayTeam,
-          "Away Team"
+          "Away Team",
         )}`,
         20,
-        68
+        68,
       );
 
       pdf.setFontSize(11);
@@ -529,11 +515,7 @@ export default function CustomerDashboard() {
       pdf.setTextColor(163, 230, 53);
       pdf.setFontSize(10);
 
-      pdf.text(
-        "Present this QR code at the stadium entrance.",
-        20,
-        250
-      );
+      pdf.text("Present this QR code at the stadium entrance.", 20, 250);
 
       pdf.setTextColor(200, 200, 200);
       pdf.setFontSize(9);
@@ -541,14 +523,12 @@ export default function CustomerDashboard() {
       pdf.text(
         "Ticket validity must be confirmed by the MATCHDAY server.",
         20,
-        265
+        265,
       );
 
       pdf.save(`MATCHDAY-${ticketIdentifier}.pdf`);
     } catch (err) {
-      alert(
-        err.message || "Unable to download ticket."
-      );
+      alert(err.message || "Unable to download ticket.");
     } finally {
       setDownloading(false);
     }
@@ -581,9 +561,7 @@ export default function CustomerDashboard() {
     } catch (err) {
       setLoading(false);
 
-      setError(
-        err.message || "Unable to sign out."
-      );
+      setError(err.message || "Unable to sign out.");
     }
   }
 
@@ -592,28 +570,17 @@ export default function CustomerDashboard() {
   // ----------------------------------------------
 
   function renderTicket(ticket) {
-    const ticketIdentifier =
-      getTicketIdentifier(ticket);
+    const ticketIdentifier = getTicketIdentifier(ticket);
 
     const seatDetails = getSeatDetails(ticket);
 
-    const homeTeam = displayText(
-      ticket.homeTeam,
-      "Home Team"
-    );
+    const homeTeam = displayText(ticket.homeTeam, "Home Team");
 
-    const awayTeam = displayText(
-      ticket.awayTeam,
-      "Away Team"
-    );
+    const awayTeam = displayText(ticket.awayTeam, "Away Team");
 
     return (
       <article
-        key={
-          ticket.ticketId ||
-          ticket.id ||
-          ticketIdentifier
-        }
+        key={ticket.ticketId || ticket.id || ticketIdentifier}
         className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900 shadow-lg transition hover:border-lime-400/40"
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-5 py-4">
@@ -638,14 +605,10 @@ export default function CustomerDashboard() {
               </div>
             )}
 
-            <h3 className="text-sm font-bold text-white">
-              {homeTeam}
-            </h3>
+            <h3 className="text-sm font-bold text-white">{homeTeam}</h3>
           </div>
 
-          <span className="text-sm font-black text-lime-400">
-            VS
-          </span>
+          <span className="text-sm font-black text-lime-400">VS</span>
 
           <div className="flex min-w-0 flex-1 flex-col items-center text-center">
             {ticket.awayCrest ? (
@@ -660,44 +623,27 @@ export default function CustomerDashboard() {
               </div>
             )}
 
-            <h3 className="text-sm font-bold text-white">
-              {awayTeam}
-            </h3>
+            <h3 className="text-sm font-bold text-white">{awayTeam}</h3>
           </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 border-t border-slate-800 px-5 py-5 sm:grid-cols-2">
           <div className="flex items-center gap-3 text-slate-300">
-            <CalendarDays
-              size={17}
-              className="text-lime-400"
-            />
+            <CalendarDays size={17} className="text-lime-400" />
 
-            <span className="text-sm">
-              {formatDate(ticket.matchDate)}
-            </span>
+            <span className="text-sm">{formatDate(ticket.matchDate)}</span>
           </div>
 
           <div className="flex items-center gap-3 text-slate-300">
-            <Clock
-              size={17}
-              className="text-lime-400"
-            />
+            <Clock size={17} className="text-lime-400" />
 
-            <span className="text-sm">
-              {getTicketKickoff(ticket)}
-            </span>
+            <span className="text-sm">{getTicketKickoff(ticket)}</span>
           </div>
 
           <div className="flex items-center gap-3 text-slate-300 sm:col-span-2">
-            <MapPin
-              size={17}
-              className="shrink-0 text-lime-400"
-            />
+            <MapPin size={17} className="shrink-0 text-lime-400" />
 
-            <span className="text-sm">
-              {getTicketStadium(ticket)}
-            </span>
+            <span className="text-sm">{getTicketStadium(ticket)}</span>
           </div>
         </div>
 
@@ -721,9 +667,7 @@ export default function CustomerDashboard() {
 
         <div className="flex flex-col justify-between gap-4 border-t border-slate-800 px-5 py-4 sm:flex-row sm:items-center">
           <div>
-            <p className="text-xs text-slate-500">
-              Ticket number
-            </p>
+            <p className="text-xs text-slate-500">Ticket number</p>
 
             <p className="mt-1 break-all text-sm font-semibold text-white">
               {ticketIdentifier}
@@ -806,19 +750,14 @@ export default function CustomerDashboard() {
                     {stat.label}
                   </span>
 
-                  <Icon
-                    className="text-lime-400"
-                    size={21}
-                  />
+                  <Icon className="text-lime-400" size={21} />
                 </div>
 
                 <p className="mt-5 text-3xl font-black text-white">
                   {stat.value}
                 </p>
 
-                <p className="mt-1 text-xs text-slate-500">
-                  {stat.detail}
-                </p>
+                <p className="mt-1 text-xs text-slate-500">{stat.detail}</p>
               </div>
             );
           })}
@@ -864,9 +803,7 @@ export default function CustomerDashboard() {
         <section>
           <div className="mb-5 flex items-center justify-between gap-3">
             <div>
-              <h2 className="text-xl font-bold text-white">
-                Recent Payments
-              </h2>
+              <h2 className="text-xl font-bold text-white">Recent Payments</h2>
 
               <p className="mt-1 text-sm text-slate-500">
                 Your latest payment activity.
@@ -911,9 +848,7 @@ export default function CustomerDashboard() {
       <section>
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-black text-white">
-              My Tickets
-            </h1>
+            <h1 className="text-2xl font-black text-white">My Tickets</h1>
 
             <p className="mt-2 text-sm text-slate-400">
               All your MATCHDAY digital tickets in one place.
@@ -962,9 +897,7 @@ export default function CustomerDashboard() {
     return (
       <section>
         <div className="mb-6">
-          <h1 className="text-2xl font-black text-white">
-            Payment History
-          </h1>
+          <h1 className="text-2xl font-black text-white">Payment History</h1>
 
           <p className="mt-2 text-sm text-slate-400">
             Review your MATCHDAY transactions.
@@ -1003,12 +936,7 @@ export default function CustomerDashboard() {
         return renderPayments();
 
       case "profile":
-        return (
-          <CustomerProfile
-            profile={profile}
-            displayText={displayText}
-          />
-        );
+        return <CustomerProfile profile={profile} displayText={displayText} />;
 
       default:
         return renderOverview();
@@ -1022,14 +950,9 @@ export default function CustomerDashboard() {
   if (loading) {
     return (
       <div className="flex min-h-[70vh] flex-col items-center justify-center gap-4 bg-slate-950 text-slate-300">
-        <LoaderCircle
-          className="animate-spin text-lime-400"
-          size={38}
-        />
+        <LoaderCircle className="animate-spin text-lime-400" size={38} />
 
-        <p className="text-sm">
-          Loading your MATCHDAY dashboard...
-        </p>
+        <p className="text-sm">Loading your MATCHDAY dashboard...</p>
       </div>
     );
   }
@@ -1041,7 +964,6 @@ export default function CustomerDashboard() {
   return (
     <div className="min-h-[calc(100vh-5rem)] w-full bg-slate-950 text-white">
       <div className="relative flex min-h-[calc(100vh-5rem)] w-full">
-
         {/* SIDEBAR */}
         <CustomerSidebar
           activeTab={activeTab}
@@ -1063,7 +985,6 @@ export default function CustomerDashboard() {
 
         {/* MAIN CONTENT */}
         <main className="min-w-0 flex-1">
-
           {/* DASHBOARD HEADER */}
           <CustomerHeader
             activeTab={activeTab}
@@ -1074,22 +995,17 @@ export default function CustomerDashboard() {
 
           {/* PAGE CONTENT */}
           <div className="mx-auto min-h-[calc(100vh-9rem)] max-w-[1600px] p-4 sm:p-8">
-
             {/* ERROR MESSAGE */}
             {error && (
               <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-300">
                 <AlertCircle size={19} />
 
-                <span className="flex-1">
-                  {error}
-                </span>
+                <span className="flex-1">{error}</span>
 
                 {auth.currentUser && (
                   <button
                     type="button"
-                    onClick={() =>
-                      loadDashboard(auth.currentUser)
-                    }
+                    onClick={() => loadDashboard(auth.currentUser)}
                     className="font-bold text-white underline"
                   >
                     Retry
@@ -1100,7 +1016,6 @@ export default function CustomerDashboard() {
 
             {/* ACTIVE PAGE */}
             {renderActiveContent()}
-
           </div>
         </main>
       </div>
@@ -1148,29 +1063,19 @@ export default function CustomerDashboard() {
             <div className="rounded-2xl border border-slate-800 bg-slate-950 p-5">
               <div className="text-center">
                 <p className="text-lg font-black text-white">
-                  {displayText(
-                    selectedTicket.homeTeam,
-                    "Home Team"
-                  )}
+                  {displayText(selectedTicket.homeTeam, "Home Team")}
                 </p>
 
-                <p className="my-1 text-sm font-black text-lime-400">
-                  VS
-                </p>
+                <p className="my-1 text-sm font-black text-lime-400">VS</p>
 
                 <p className="text-lg font-black text-white">
-                  {displayText(
-                    selectedTicket.awayTeam,
-                    "Away Team"
-                  )}
+                  {displayText(selectedTicket.awayTeam, "Away Team")}
                 </p>
               </div>
 
               <div className="mt-5 grid grid-cols-2 gap-4 border-t border-slate-800 pt-5 text-sm">
                 <div>
-                  <p className="text-xs text-slate-500">
-                    Match date
-                  </p>
+                  <p className="text-xs text-slate-500">Match date</p>
 
                   <p className="mt-1 text-white">
                     {formatDate(selectedTicket.matchDate)}
@@ -1178,9 +1083,7 @@ export default function CustomerDashboard() {
                 </div>
 
                 <div>
-                  <p className="text-xs text-slate-500">
-                    Kickoff
-                  </p>
+                  <p className="text-xs text-slate-500">Kickoff</p>
 
                   <p className="mt-1 text-white">
                     {getTicketKickoff(selectedTicket)}
@@ -1188,9 +1091,7 @@ export default function CustomerDashboard() {
                 </div>
 
                 <div className="col-span-2">
-                  <p className="text-xs text-slate-500">
-                    Stadium
-                  </p>
+                  <p className="text-xs text-slate-500">Stadium</p>
 
                   <p className="mt-1 text-white">
                     {getTicketStadium(selectedTicket)}
@@ -1198,9 +1099,7 @@ export default function CustomerDashboard() {
                 </div>
 
                 <div>
-                  <p className="text-xs text-slate-500">
-                    Stand
-                  </p>
+                  <p className="text-xs text-slate-500">Stand</p>
 
                   <p className="mt-1 text-white">
                     {getSeatDetails(selectedTicket).stand}
@@ -1208,9 +1107,7 @@ export default function CustomerDashboard() {
                 </div>
 
                 <div>
-                  <p className="text-xs text-slate-500">
-                    Seat
-                  </p>
+                  <p className="text-xs text-slate-500">Seat</p>
 
                   <p className="mt-1 text-white">
                     {getSeatDetails(selectedTicket).seat}
@@ -1218,9 +1115,7 @@ export default function CustomerDashboard() {
                 </div>
 
                 <div>
-                  <p className="text-xs text-slate-500">
-                    Gate
-                  </p>
+                  <p className="text-xs text-slate-500">Gate</p>
 
                   <p className="mt-1 text-white">
                     {getSeatDetails(selectedTicket).gate}
@@ -1228,9 +1123,7 @@ export default function CustomerDashboard() {
                 </div>
 
                 <div className="col-span-2">
-                  <p className="text-xs text-slate-500">
-                    Ticket number
-                  </p>
+                  <p className="text-xs text-slate-500">Ticket number</p>
 
                   <p className="mt-1 break-all font-semibold text-white">
                     {getTicketIdentifier(selectedTicket)}
@@ -1253,18 +1146,13 @@ export default function CustomerDashboard() {
                 />
               ) : qrError ? (
                 <div className="py-5">
-                  <AlertCircle
-                    size={35}
-                    className="mx-auto text-red-500"
-                  />
+                  <AlertCircle size={35} className="mx-auto text-red-500" />
 
                   <p className="mt-3 text-sm font-semibold text-red-600">
                     QR code unavailable
                   </p>
 
-                  <p className="mt-2 text-xs text-slate-600">
-                    {qrError}
-                  </p>
+                  <p className="mt-2 text-xs text-slate-600">{qrError}</p>
                 </div>
               ) : (
                 <LoaderCircle
@@ -1286,17 +1174,12 @@ export default function CustomerDashboard() {
               className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-lime-400 px-5 py-4 text-sm font-black text-slate-950 transition hover:bg-lime-300 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {downloading ? (
-                <LoaderCircle
-                  className="animate-spin"
-                  size={19}
-                />
+                <LoaderCircle className="animate-spin" size={19} />
               ) : (
                 <Download size={19} />
               )}
 
-              {downloading
-                ? "Preparing ticket..."
-                : "Download PDF Ticket"}
+              {downloading ? "Preparing ticket..." : "Download PDF Ticket"}
             </button>
           </div>
         </div>

@@ -5,12 +5,100 @@ import {
   CheckCircle2,
   Wallet,
   Clock,
-  MapPin,
   ArrowRight,
   Activity,
 } from "lucide-react";
 
 import StatusBadge from "./StatusBadge";
+
+const VALID_TICKET_STATUSES = [
+  "valid",
+  "active",
+  "confirmed",
+  "issued",
+];
+
+const COMPLETED_TICKET_STATUSES = [
+  "used",
+  "completed",
+];
+
+const SUCCESSFUL_PAYMENT_STATUSES = [
+  "paid",
+  "completed",
+  "successful",
+];
+
+function getMatchDate(ticket) {
+  const rawDate = ticket.matchDate || ticket.match?.date;
+
+  if (!rawDate) return null;
+
+  let date;
+
+  if (typeof rawDate.toDate === "function") {
+    date = rawDate.toDate();
+  } else if (typeof rawDate === "object") {
+    const seconds = rawDate.seconds ?? rawDate._seconds;
+
+    if (typeof seconds !== "number") return null;
+
+    date = new Date(seconds * 1000);
+  } else if (typeof rawDate === "string") {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      const kickoff = String(
+        ticket.kickoff || ticket.match?.time || "00:00"
+      ).slice(0, 5);
+
+      date = new Date(`${rawDate}T${kickoff}:00+03:00`);
+    } else {
+      date = new Date(rawDate);
+    }
+  } else {
+    return null;
+  }
+
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function formatDate(value) {
+  if (!value) return "Date unavailable";
+
+  const date =
+    typeof value.toDate === "function"
+      ? value.toDate()
+      : new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Date unavailable";
+  }
+
+  return date.toLocaleDateString("en-KE", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function getActivityDate(value) {
+  if (!value) return null;
+
+  if (typeof value.toDate === "function") {
+    return value.toDate();
+  }
+
+  if (typeof value === "object") {
+    const seconds = value.seconds ?? value._seconds;
+
+    return typeof seconds === "number"
+      ? new Date(seconds * 1000)
+      : null;
+  }
+
+  const date = new Date(value);
+
+  return Number.isNaN(date.getTime()) ? null : date;
+}
 
 export default function CustomerOverview({
   profile,
@@ -19,32 +107,43 @@ export default function CustomerOverview({
   onNavigate,
 }) {
   const customerName =
-    profile?.name?.trim()?.split(" ")[0] || "Fan";
+    profile?.name?.trim()?.split(/\s+/)[0] || "Fan";
 
-  const upcomingTickets = tickets.filter(
-    (ticket) =>
-      ["active", "confirmed", "paid"].includes(
-        String(ticket.status || "").toLowerCase()
-      )
-  );
+  // Only valid tickets for future matches count as upcoming.
+  const upcomingTickets = tickets
+    .filter((ticket) => {
+      const status = String(ticket.status || "")
+        .trim()
+        .toLowerCase();
 
-  const completedTickets = tickets.filter(
-    (ticket) =>
-      ["used", "completed"].includes(
-        String(ticket.status || "").toLowerCase()
-      )
+      const matchDate = getMatchDate(ticket);
+
+      return (
+        VALID_TICKET_STATUSES.includes(status) &&
+        matchDate !== null &&
+        matchDate > new Date()
+      );
+    })
+    .sort(
+      (a, b) =>
+        getMatchDate(a).getTime() - getMatchDate(b).getTime()
+    );
+
+  const completedTickets = tickets.filter((ticket) =>
+    COMPLETED_TICKET_STATUSES.includes(
+      String(ticket.status || "").trim().toLowerCase()
+    )
   );
 
   const totalSpent = payments
-    .filter(
-      (payment) =>
-        ["paid", "completed", "successful"].includes(
-          String(payment.status || "").toLowerCase()
-        )
+    .filter((payment) =>
+      SUCCESSFUL_PAYMENT_STATUSES.includes(
+        String(payment.status || "").trim().toLowerCase()
+      )
     )
     .reduce(
       (total, payment) =>
-        total + Number(payment.amount || 0),
+        total + (Number(payment.amount) || 0),
       0
     );
 
@@ -77,14 +176,18 @@ export default function CustomerOverview({
 
   const recentActivity = [
     ...tickets.map((ticket) => ({
-      id: ticket.id || ticket.ticketId || ticket.bookingReference,
+      id:
+        ticket.ticketId ||
+        ticket.id ||
+        ticket.bookingReference,
       type: "ticket",
       title: "Match ticket",
-      description:
-        ticket.matchName ||
-        ticket.match?.name ||
-        ticket.fixture ||
-        "Football match booking",
+      description: [
+        ticket.homeTeam || ticket.match?.homeTeam,
+        ticket.awayTeam || ticket.match?.awayTeam,
+      ]
+        .filter(Boolean)
+        .join(" vs ") || "Football match booking",
       status: ticket.status,
       date:
         ticket.createdAt ||
@@ -93,10 +196,11 @@ export default function CustomerOverview({
     })),
 
     ...payments.map((payment) => ({
-      id: payment.id || payment.paymentId,
+      id: payment.paymentId || payment.id,
       type: "payment",
       title: "Payment activity",
       description:
+        payment.mpesaReceiptNumber ||
         payment.reference ||
         payment.bookingReference ||
         "Ticket payment",
@@ -109,38 +213,17 @@ export default function CustomerOverview({
   ]
     .filter((activity) => activity.id)
     .sort((a, b) => {
-      const dateA = new Date(a.date || 0).getTime();
-      const dateB = new Date(b.date || 0).getTime();
+      const dateA = getActivityDate(a.date)?.getTime() || 0;
+      const dateB = getActivityDate(b.date)?.getTime() || 0;
 
       return dateB - dateA;
     })
     .slice(0, 5);
 
-  const formatDate = (date) => {
-    if (!date) return "Date unavailable";
-
-    const parsedDate =
-      typeof date?.toDate === "function"
-        ? date.toDate()
-        : new Date(date);
-
-    if (Number.isNaN(parsedDate.getTime())) {
-      return "Date unavailable";
-    }
-
-    return parsedDate.toLocaleDateString("en-KE", {
-      day: "numeric",
-      month: "short",
-      year: "numeric",
-    });
-  };
-
   return (
     <div className="space-y-8">
-
       {/* WELCOME SECTION */}
       <section className="relative overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-r from-slate-900 via-slate-900 to-slate-800 p-6 sm:p-8">
-
         <div className="pointer-events-none absolute -right-10 -top-16 h-56 w-56 rounded-full bg-lime-400/10 blur-3xl" />
 
         <div className="relative z-10 max-w-2xl">
@@ -235,7 +318,6 @@ export default function CustomerOverview({
         </div>
 
         <div className="overflow-hidden rounded-2xl border border-slate-800 bg-slate-900">
-
           {recentActivity.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-5 py-12 text-center">
               <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-slate-800 text-slate-500">
@@ -292,7 +374,6 @@ export default function CustomerOverview({
           )}
         </div>
       </section>
-
     </div>
   );
 }

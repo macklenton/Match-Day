@@ -1,8 +1,11 @@
+
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { onAuthStateChanged } from "firebase/auth";
 import { Loader2, ShieldCheck } from "lucide-react";
 
 import { auth } from "../firebase/firebase";
+import API_BASE_URL from "../../config/api";
+
 import AdminSidebar from "./admin/AdminSidebar";
 import AdminHeader from "./admin/AdminHeader";
 import AdminAlerts from "./admin/AdminALerts";
@@ -10,13 +13,10 @@ import AdminStats from "./admin/AdminStats";
 import PaymentFilters from "./admin/PaymentFilters";
 import PaymentQueue from "./admin/PaymentQueue";
 import MatchManagement from "./admin/MatchManagement";
-// --------------------------------------------------
-// API CONFIGURATION
-// --------------------------------------------------
-import API_BASE_URL from "../../config/api";
 import AIChatAssistant from "./admin/AIChatAssistant";
 import CustomerIssues from "./admin/CustomerIssues";
 import IssueAnalytics from "./admin/IssueAnalytics";
+
 // --------------------------------------------------
 // PAYMENT EVIDENCE HELPERS
 // --------------------------------------------------
@@ -48,10 +48,18 @@ export default function AdminDashboard() {
   const [authReady, setAuthReady] = useState(false);
   const [activeSection, setActiveSection] = useState("overview");
 
-  // Payment data
+  // Unresolved payment data
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Verified revenue data
+  const [revenueSummary, setRevenueSummary] = useState({
+    revenueKES: 0,
+    verifiedPaymentCount: 0,
+    sandboxPaymentCount: 0,
+    currency: "KES",
+  });
 
   // Filters
   const [search, setSearch] = useState("");
@@ -77,6 +85,12 @@ export default function AdminDashboard() {
 
       if (!user) {
         setPayments([]);
+        setRevenueSummary({
+          revenueKES: 0,
+          verifiedPaymentCount: 0,
+          sandboxPaymentCount: 0,
+          currency: "KES",
+        });
         setDrafts({});
         setQueryResults({});
         setLoading(false);
@@ -136,26 +150,74 @@ export default function AdminDashboard() {
   );
 
   // --------------------------------------------------
-  // LOAD UNRESOLVED PAYMENTS
+  // LOAD PAYMENT QUEUE AND VERIFIED REVENUE
   // --------------------------------------------------
 
   const fetchPayments = useCallback(async () => {
     if (!admin) return;
 
+    const errors = [];
+
     try {
-      const data = await apiRequest("/api/admin/payments/pending");
+      const [paymentsResult, revenueResult] = await Promise.allSettled([
+        apiRequest("/api/admin/payments/pending"),
+        apiRequest("/api/admin/payments/revenue"),
+      ]);
 
-      const paymentList = Array.isArray(data)
-        ? data
-        : Array.isArray(data.payments)
-          ? data.payments
-          : [];
+      // Unresolved payment queue
+      if (paymentsResult.status === "fulfilled") {
+        const data = paymentsResult.value;
 
-      setError("");
-      setPayments(paymentList);
+        const paymentList = Array.isArray(data)
+          ? data
+          : Array.isArray(data.payments)
+            ? data.payments
+            : [];
+
+        setPayments(paymentList);
+      } else {
+        errors.push(
+          `Payment queue: ${
+            paymentsResult.reason?.message || "Unable to load payments."
+          }`,
+        );
+      }
+
+      // Independently verified revenue
+      if (revenueResult.status === "fulfilled") {
+        const data = revenueResult.value;
+
+        setRevenueSummary({
+          revenueKES: Number.isFinite(Number(data.revenueKES))
+            ? Number(data.revenueKES)
+            : 0,
+
+          verifiedPaymentCount: Number.isFinite(
+            Number(data.verifiedPaymentCount),
+          )
+            ? Number(data.verifiedPaymentCount)
+            : 0,
+
+          sandboxPaymentCount: Number.isFinite(
+            Number(data.sandboxPaymentCount),
+          )
+            ? Number(data.sandboxPaymentCount)
+            : 0,
+
+          currency: data.currency || "KES",
+        });
+      } else {
+        errors.push(
+          `Verified revenue: ${
+            revenueResult.reason?.message ||
+            "Unable to load verified revenue."
+          }`,
+        );
+      }
     } catch (err) {
-      setError(err.message || "Unable to load payments.");
+      errors.push(err.message || "Unable to load dashboard data.");
     } finally {
+      setError(errors.join(" "));
       setLoading(false);
       setRefreshing(false);
     }
@@ -210,7 +272,9 @@ export default function AdminDashboard() {
   const updateDraft = useCallback(
     (paymentId, field, value) => {
       setDrafts((previous) => {
-        const payment = payments.find((item) => item.paymentId === paymentId);
+        const payment = payments.find(
+          (item) => item.paymentId === paymentId,
+        );
 
         const currentDraft = previous[paymentId] || {
           receiptNumber: payment?.mpesaReceiptNumber || "",
@@ -282,7 +346,9 @@ export default function AdminDashboard() {
     if (!payment?.paymentId) return;
 
     if (!["pending", "initiation_unknown"].includes(payment.status)) {
-      setError("Only pending or uncertain payment attempts can be simulated.");
+      setError(
+        "Only pending or uncertain payment attempts can be simulated.",
+      );
       return;
     }
 
@@ -357,13 +423,11 @@ export default function AdminDashboard() {
     const draft = getDraft(payment);
 
     const receiptNumber = String(draft.receiptNumber || "").trim();
-
     const amount = Number(draft.amount);
-
     const transactionDate = String(draft.transactionDate || "").trim();
-
-    const verificationSource = String(draft.verificationSource || "").trim();
-
+    const verificationSource = String(
+      draft.verificationSource || "",
+    ).trim();
     const verificationNote = String(draft.note || "").trim();
 
     if (!receiptNumber) {
@@ -382,7 +446,9 @@ export default function AdminDashboard() {
     }
 
     if (
-      !["safaricom_statement", "safaricom_portal"].includes(verificationSource)
+      !["safaricom_statement", "safaricom_portal"].includes(
+        verificationSource,
+      )
     ) {
       setError("Select a valid independent Safaricom verification source.");
       return;
@@ -407,9 +473,7 @@ export default function AdminDashboard() {
 
     try {
       await apiRequest(
-        `/api/admin/payments/${encodeURIComponent(
-          payment.paymentId,
-        )}/reconcile`,
+        `/api/admin/payments/${encodeURIComponent(payment.paymentId)}/reconcile`,
         {
           method: "POST",
           body: JSON.stringify({
@@ -450,7 +514,6 @@ export default function AdminDashboard() {
     const sandboxMock = isSandboxMock(payment);
     const manualSafaricom = isManualSafaricomVerification(payment);
 
-    // A mock payment must have successful sandbox evidence.
     if (sandboxMock) {
       if (
         payment.sandboxMock?.enabled !== true ||
@@ -471,7 +534,6 @@ export default function AdminDashboard() {
     }
 
     const draft = getDraft(payment);
-
     const verificationNote = String(draft.note || "").trim();
 
     if (verificationNote.length < 5) {
@@ -550,7 +612,6 @@ export default function AdminDashboard() {
     }
 
     const draft = getDraft(payment);
-
     const verificationNote = String(draft.note || "").trim();
 
     if (verificationNote.length < 5) {
@@ -597,27 +658,44 @@ export default function AdminDashboard() {
   // --------------------------------------------------
 
   const counts = useMemo(() => {
-    const totalAmount = payments.reduce((total, payment) => {
-      const amount = Number(payment.transactionAmount ?? payment.amount ?? 0);
+    const unresolvedAmount = payments.reduce((total, payment) => {
+      const amount = Number(
+        payment.transactionAmount ?? payment.amount ?? 0,
+      );
 
-      return total + (Number.isFinite(amount) ? amount : 0);
+      return total + (
+        Number.isFinite(amount) && amount > 0 ? amount : 0
+      );
     }, 0);
 
     return {
       total: payments.length,
-      pending: payments.filter((payment) => payment.status === "pending")
-        .length,
-      initiating: payments.filter((payment) => payment.status === "initiating")
-        .length,
+
+      pending: payments.filter(
+        (payment) => payment.status === "pending",
+      ).length,
+
+      initiating: payments.filter(
+        (payment) => payment.status === "initiating",
+      ).length,
+
       unknown: payments.filter(
         (payment) => payment.status === "initiation_unknown",
       ).length,
+
       verification: payments.filter(
         (payment) => payment.status === "awaiting_verification",
       ).length,
-      amount: totalAmount,
+
+      // Unresolved value is NOT confirmed revenue.
+      amount: unresolvedAmount,
+
+      // Only backend-verified real Safaricom revenue.
+      verifiedRevenue: revenueSummary.revenueKES,
+      verifiedPaymentCount: revenueSummary.verifiedPaymentCount,
+      sandboxPaymentCount: revenueSummary.sandboxPaymentCount,
     };
-  }, [payments]);
+  }, [payments, revenueSummary]);
 
   // --------------------------------------------------
   // SEARCH AND STATUS FILTERING
@@ -649,7 +727,8 @@ export default function AdminDashboard() {
         .join(" ")
         .toLowerCase();
 
-      const matchesSearch = !searchTerm || searchableText.includes(searchTerm);
+      const matchesSearch =
+        !searchTerm || searchableText.includes(searchTerm);
 
       return matchesStatus && matchesSearch;
     });
@@ -662,7 +741,10 @@ export default function AdminDashboard() {
   if (!authReady || (admin && loading)) {
     return (
       <div className="min-h-screen bg-[#090B10] flex flex-col items-center justify-center text-white">
-        <Loader2 size={38} className="animate-spin text-[#C6F36B] mb-4" />
+        <Loader2
+          size={38}
+          className="animate-spin text-[#C6F36B] mb-4"
+        />
 
         <p className="text-gray-400 text-sm">
           Loading MATCHDAY administration...
@@ -679,7 +761,10 @@ export default function AdminDashboard() {
     return (
       <div className="min-h-screen bg-[#090B10] flex items-center justify-center px-5">
         <div className="max-w-md w-full text-center bg-[#11151D] border border-[#262E3D] rounded-2xl p-8">
-          <ShieldCheck size={42} className="text-[#C6F36B] mx-auto mb-5" />
+          <ShieldCheck
+            size={42}
+            className="text-[#C6F36B] mx-auto mb-5"
+          />
 
           <h1 className="text-2xl font-bold text-white">
             Administrator sign-in required
@@ -705,7 +790,6 @@ export default function AdminDashboard() {
         onSectionChange={setActiveSection}
       />
 
-      {/* Main dashboard content */}
       <div className="min-h-screen md:ml-64 px-4 py-8 md:px-8">
         <div className="max-w-7xl mx-auto">
           <AdminHeader
@@ -790,6 +874,7 @@ export default function AdminDashboard() {
               />
             </section>
           )}
+
           {/* CUSTOMER ISSUES */}
           {activeSection === "customer-issues" && (
             <section>
@@ -797,9 +882,10 @@ export default function AdminDashboard() {
                 <h2 className="text-2xl font-bold text-white">
                   Customer Issues
                 </h2>
+
                 <p className="mt-2 text-sm text-gray-400">
-                  Review customer complaints, prioritise urgent enquiries and
-                  track resolutions.
+                  Review customer complaints, prioritise urgent enquiries
+                  and track resolutions.
                 </p>
               </div>
 
@@ -814,15 +900,17 @@ export default function AdminDashboard() {
                 <h2 className="text-2xl font-bold text-white">
                   Customer Issue Analytics
                 </h2>
+
                 <p className="mt-2 text-sm text-gray-400">
-                  Analyse recurring complaints, issue priorities and resolution
-                  trends.
+                  Analyse recurring complaints, issue priorities and
+                  resolution trends.
                 </p>
               </div>
 
               <IssueAnalytics />
             </section>
           )}
+
           {/* AI ASSISTANT */}
           {activeSection === "ai-assistant" && (
             <section>
@@ -842,8 +930,8 @@ export default function AdminDashboard() {
 
           <footer className="border-t border-[#262E3D] mt-10 pt-6 pb-4">
             <p className="text-xs text-gray-500 text-center">
-              MATCHDAY Administration · Unresolved payment value is not
-              confirmed revenue.
+              MATCHDAY Administration · Revenue includes only independently
+              verified Safaricom payments. Sandbox transactions are excluded.
             </p>
           </footer>
         </div>

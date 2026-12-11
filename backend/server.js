@@ -115,7 +115,7 @@ app.use(
   createAiRoutes({
     verifyFirebaseToken,
     verifyAdmin,
-  })
+  }),
 );
 app.use(
   "/api",
@@ -124,7 +124,7 @@ app.use(
     FieldValue,
     verifyFirebaseToken,
     verifyAdmin,
-  })
+  }),
 );
 // --------------------------------------------------
 // GENERAL HELPERS
@@ -778,7 +778,6 @@ app.get("/", (req, res) => {
   });
 });
 
-
 // --------------------------------------------------
 // PUBLIC: SEAT AVAILABILITY
 // --------------------------------------------------
@@ -861,8 +860,6 @@ app.get("/api/seat-availability", async (req, res) => {
   }
 });
 
-
-
 // --------------------------------------------------
 // ADMIN: MATCH MANAGEMENT
 // --------------------------------------------------
@@ -883,10 +880,7 @@ function validateMatchData(data) {
 
   const parsedMatchday = Number(matchday);
 
-  if (
-    !Number.isSafeInteger(parsedMatchday) ||
-    parsedMatchday < 1
-  ) {
+  if (!Number.isSafeInteger(parsedMatchday) || parsedMatchday < 1) {
     throw new Error("Enter a valid matchday.");
   }
 
@@ -898,11 +892,7 @@ function validateMatchData(data) {
     throw new Error("Enter a valid match date.");
   }
 
-  if (
-    typeof time !== "string" ||
-    !time.trim() ||
-    time.trim().length > 50
-  ) {
+  if (typeof time !== "string" || !time.trim() || time.trim().length > 50) {
     throw new Error("Enter a valid match time.");
   }
 
@@ -919,10 +909,7 @@ function validateMatchData(data) {
     throw new Error("A team cannot play against itself.");
   }
 
-  if (
-    typeof stadiumId !== "string" ||
-    !stadiumId.trim()
-  ) {
+  if (typeof stadiumId !== "string" || !stadiumId.trim()) {
     throw new Error("Select a stadium.");
   }
 
@@ -947,18 +934,16 @@ function validateMatchData(data) {
       !Number.isSafeInteger(parsedAwayScore) ||
       parsedAwayScore < 0
     ) {
-      throw new Error(
-        "Finished matches require valid home and away scores."
-      );
+      throw new Error("Finished matches require valid home and away scores.");
     }
   }
 
   if (
     status === "scheduled" &&
-    (
-      (parsedHomeScore !== null && (!Number.isSafeInteger(parsedHomeScore) || parsedHomeScore < 0)) ||
-      (parsedAwayScore !== null && (!Number.isSafeInteger(parsedAwayScore) || parsedAwayScore < 0))
-    )
+    ((parsedHomeScore !== null &&
+      (!Number.isSafeInteger(parsedHomeScore) || parsedHomeScore < 0)) ||
+      (parsedAwayScore !== null &&
+        (!Number.isSafeInteger(parsedAwayScore) || parsedAwayScore < 0)))
   ) {
     throw new Error("Match scores must be non-negative whole numbers.");
   }
@@ -1048,8 +1033,7 @@ app.post(
 
       const match = {
         ...matchData,
-        countsForGameweekProgress:
-          req.body.countsForGameweekProgress !== false,
+        countsForGameweekProgress: req.body.countsForGameweekProgress !== false,
         createdAt: FieldValue.serverTimestamp(),
         updatedAt: FieldValue.serverTimestamp(),
       };
@@ -1073,7 +1057,7 @@ app.post(
         message: error.message || "Unable to create match.",
       });
     }
-  }
+  },
 );
 
 // UPDATE MATCH
@@ -1146,120 +1130,114 @@ app.put(
         message: error.message || "Unable to update match.",
       });
     }
-  }
+  },
 );
 
 // --------------------------------------------------
 // CUSTOMER: GET OWN BOOKING AND PAYMENT STATUS
 // --------------------------------------------------
 
-app.get(
-  "/api/bookings/:bookingId",
-  verifyFirebaseToken,
-  async (req, res) => {
-    try {
-      const bookingId = req.params.bookingId;
+app.get("/api/bookings/:bookingId", verifyFirebaseToken, async (req, res) => {
+  try {
+    const bookingId = req.params.bookingId;
 
-      if (!bookingId || bookingId.includes("/")) {
-        return res.status(400).json({
-          success: false,
-          message: "Invalid booking ID.",
-        });
-      }
-
-      const bookingRef = db.collection(BOOKINGS).doc(bookingId);
-      const bookingSnap = await bookingRef.get();
-
-      if (!bookingSnap.exists) {
-        return res.status(404).json({
-          success: false,
-          message: "Booking not found.",
-        });
-      }
-
-      const booking = bookingSnap.data();
-
-      // Customers can only retrieve their own bookings.
-      if (booking.customerId !== req.user.uid) {
-        return res.status(404).json({
-          success: false,
-          message: "Booking not found.",
-        });
-      }
-
-      const paymentSnapshot = await db
-        .collection(PAYMENTS)
-        .where("bookingId", "==", bookingId)
-        .where("customerId", "==", req.user.uid)
-        .limit(1)
-        .get();
-
-      let payment = null;
-      let paymentId = null;
-
-      if (!paymentSnapshot.empty) {
-        const paymentDoc = paymentSnapshot.docs[0];
-
-        paymentId = paymentDoc.id;
-        payment = serializePayment(paymentDoc.data(), paymentId);
-      }
-
-      const ticketSnapshot = await db
-        .collection(TICKETS)
-        .where("bookingId", "==", bookingId)
-        .where("customerId", "==", req.user.uid)
-        .get();
-
-      const tickets = ticketSnapshot.docs.map((doc) => {
-        const ticket = doc.data();
-
-        return serializeTicket(
-          {
-            ...ticket,
-            ticketId: ticket.ticketId || doc.id,
-          },
-          paymentSnapshot.empty ? null : paymentSnapshot.docs[0].data()
-        );
-      });
-
-      const safeBooking = {
-        bookingId,
-        customerId: booking.customerId,
-        matchId: booking.matchId,
-        stadiumId: booking.stadiumId,
-        match: booking.match || {},
-        stadium: booking.stadium || {},
-        seats: booking.seats || [],
-        seatIds: booking.seatIds || [],
-        totalAmount: booking.totalAmount ?? 0,
-        currency: booking.currency || "KES",
-        status: booking.status || "unknown",
-        createdAt: toISOString(booking.createdAt),
-        updatedAt: toISOString(booking.updatedAt),
-      };
-
-      return res.json({
-        success: true,
-        bookingId,
-        paymentId,
-        status: booking.status || "unknown",
-        paymentStatus: payment?.status || "unknown",
-        booking: safeBooking,
-        payment,
-        tickets,
-      });
-    } catch (error) {
-      console.error("Booking status error:", error.message);
-
-      return res.status(500).json({
+    if (!bookingId || bookingId.includes("/")) {
+      return res.status(400).json({
         success: false,
-        message: "Unable to retrieve booking status.",
+        message: "Invalid booking ID.",
       });
     }
+
+    const bookingRef = db.collection(BOOKINGS).doc(bookingId);
+    const bookingSnap = await bookingRef.get();
+
+    if (!bookingSnap.exists) {
+      return res.status(404).json({
+        success: false,
+        message: "Booking not found.",
+      });
+    }
+
+    const booking = bookingSnap.data();
+
+    // Customers can only retrieve their own bookings.
+    if (booking.customerId !== req.user.uid) {
+      return res.status(404).json({
+        success: false,
+        message: "Booking not found.",
+      });
+    }
+
+    const paymentSnapshot = await db
+      .collection(PAYMENTS)
+      .where("bookingId", "==", bookingId)
+      .where("customerId", "==", req.user.uid)
+      .limit(1)
+      .get();
+
+    let payment = null;
+    let paymentId = null;
+
+    if (!paymentSnapshot.empty) {
+      const paymentDoc = paymentSnapshot.docs[0];
+
+      paymentId = paymentDoc.id;
+      payment = serializePayment(paymentDoc.data(), paymentId);
+    }
+
+    const ticketSnapshot = await db
+      .collection(TICKETS)
+      .where("bookingId", "==", bookingId)
+      .where("customerId", "==", req.user.uid)
+      .get();
+
+    const tickets = ticketSnapshot.docs.map((doc) => {
+      const ticket = doc.data();
+
+      return serializeTicket(
+        {
+          ...ticket,
+          ticketId: ticket.ticketId || doc.id,
+        },
+        paymentSnapshot.empty ? null : paymentSnapshot.docs[0].data(),
+      );
+    });
+
+    const safeBooking = {
+      bookingId,
+      customerId: booking.customerId,
+      matchId: booking.matchId,
+      stadiumId: booking.stadiumId,
+      match: booking.match || {},
+      stadium: booking.stadium || {},
+      seats: booking.seats || [],
+      seatIds: booking.seatIds || [],
+      totalAmount: booking.totalAmount ?? 0,
+      currency: booking.currency || "KES",
+      status: booking.status || "unknown",
+      createdAt: toISOString(booking.createdAt),
+      updatedAt: toISOString(booking.updatedAt),
+    };
+
+    return res.json({
+      success: true,
+      bookingId,
+      paymentId,
+      status: booking.status || "unknown",
+      paymentStatus: payment?.status || "unknown",
+      booking: safeBooking,
+      payment,
+      tickets,
+    });
+  } catch (error) {
+    console.error("Booking status error:", error.message);
+
+    return res.status(500).json({
+      success: false,
+      message: "Unable to retrieve booking status.",
+    });
   }
-);
-
-
+});
 
 // --------------------------------------------------
 // CUSTOMER: VIEW OWN TICKETS
@@ -1924,7 +1902,6 @@ app.post("/api/mpesa/stkpush", verifyFirebaseToken, async (req, res) => {
     });
 
     // Process callbacks that may have arrived before the payment update.
-    
 
     return res.json({
       success: true,
@@ -2262,9 +2239,9 @@ app.get(
 
       const bookingsById = new Map();
 
-      bookingSnapshots.forEach((snap) => {
-        if (snap.exists) {
-          bookingsById.set(snap.id, snap.data());
+      bookingSnapshots.forEach((bookingSnapshot) => {
+        if (bookingSnapshot.exists) {
+          bookingsById.set(bookingSnapshot.id, bookingSnapshot.data());
         }
       });
 
@@ -2278,20 +2255,26 @@ app.get(
           customerId: payment.customerId || null,
           amount: payment.amount ?? null,
           status: payment.status,
+
           phoneNumber: payment.phoneNumber || null,
           transactionPhone: payment.transactionPhone || null,
+
           checkoutRequestId: payment.checkoutRequestId || null,
           merchantRequestId: payment.merchantRequestId || null,
+
           mpesaReceiptNumber: payment.mpesaReceiptNumber || null,
           transactionAmount: payment.transactionAmount ?? null,
           transactionDate: payment.transactionDate || null,
+
           callbackResultCode: payment.callbackResultCode ?? null,
           callbackResult: payment.callbackResult || null,
+
           reconciliationRequired: payment.reconciliationRequired === true,
 
-          // Required by the frontend to distinguish the two workflows.
           sandboxMock: payment.sandboxMock || null,
+
           verificationMethod: payment.safaricomVerification?.method || null,
+
           safaricomVerification: payment.safaricomVerification || null,
 
           initiationStartedAt: payment.initiationStartedAt || null,
@@ -2330,14 +2313,21 @@ app.get(
         success: true,
         payments: results,
         counts: {
-          pending: results.filter((p) => p.status === "pending").length,
-          initiating: results.filter((p) => p.status === "initiating").length,
+          pending: results.filter((payment) => payment.status === "pending")
+            .length,
+
+          initiating: results.filter(
+            (payment) => payment.status === "initiating",
+          ).length,
+
           initiationUnknown: results.filter(
-            (p) => p.status === "initiation_unknown",
+            (payment) => payment.status === "initiation_unknown",
           ).length,
+
           awaitingVerification: results.filter(
-            (p) => p.status === "awaiting_verification",
+            (payment) => payment.status === "awaiting_verification",
           ).length,
+
           total: results.length,
         },
       });
@@ -2347,6 +2337,88 @@ app.get(
       return res.status(500).json({
         success: false,
         message: "Unable to retrieve pending payments.",
+      });
+    }
+  },
+);
+
+// --------------------------------------------------
+// ADMIN: VERIFIED REVENUE SUMMARY
+// --------------------------------------------------
+
+app.get(
+  "/api/admin/payments/revenue",
+  verifyFirebaseToken,
+  verifyAdmin,
+  async (req, res) => {
+    try {
+      const snapshot = await db
+        .collection(PAYMENTS)
+        .where("status", "==", "verified")
+        .get();
+
+      let verifiedRevenue = 0;
+      let verifiedPaymentCount = 0;
+      let sandboxPaymentCount = 0;
+
+      snapshot.docs.forEach((doc) => {
+        const payment = doc.data();
+
+        const verificationMethod =
+          payment.safaricomVerification?.method ||
+          payment.verificationMethod ||
+          null;
+
+        // Sandbox transactions are tests, not real revenue.
+        if (
+          payment.sandboxMock?.enabled === true ||
+          verificationMethod === "sandbox_mock"
+        ) {
+          sandboxPaymentCount += 1;
+          return;
+        }
+
+        // Only independently verified Safaricom payments count.
+        const isSafaricomVerified =
+          payment.safaricomVerification?.confirmed === true &&
+          verificationMethod === "manual_safaricom_record_check";
+
+        if (!isSafaricomVerified) {
+          return;
+        }
+
+        const amount = Number(
+          payment.transactionAmount ??
+            payment.safaricomVerification?.amount ??
+            payment.amount ??
+            0,
+        );
+
+        if (!Number.isFinite(amount) || amount <= 0) {
+          console.warn(
+            "Verified payment has an invalid revenue amount:",
+            doc.id,
+          );
+          return;
+        }
+
+        verifiedRevenue += amount;
+        verifiedPaymentCount += 1;
+      });
+
+      return res.json({
+        success: true,
+        revenueKES: verifiedRevenue,
+        verifiedPaymentCount,
+        sandboxPaymentCount,
+        currency: "KES",
+      });
+    } catch (error) {
+      console.error("Verified revenue calculation error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: "Unable to calculate verified revenue.",
       });
     }
   },
@@ -3265,10 +3337,7 @@ app.post(
     try {
       const { qrToken } = req.body || {};
 
-      if (
-        typeof qrToken !== "string" ||
-        !/^[a-f0-9]{64}$/i.test(qrToken)
-      ) {
+      if (typeof qrToken !== "string" || !/^[a-f0-9]{64}$/i.test(qrToken)) {
         return res.status(400).json({
           success: false,
           message: "Invalid ticket QR code.",
@@ -3387,8 +3456,6 @@ app.get("/api/cron/retry-mpesa-callbacks", async (req, res) => {
     });
   }
 });
-
-
 
 // --------------------------------------------------
 // SERVER STARTUP: LOCAL DEVELOPMENT AND VERCEL
