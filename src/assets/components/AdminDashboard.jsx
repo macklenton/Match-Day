@@ -916,7 +916,7 @@ export default function AdminDashboard() {
             <section>
               <div className="mb-7">
                 <h2 className="text-2xl font-bold text-white">
-                  MATCHDAY AI Assistant
+                   AI Assistant
                 </h2>
 
                 <p className="text-sm text-gray-400 mt-2">
